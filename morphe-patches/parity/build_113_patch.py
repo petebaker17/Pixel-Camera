@@ -29,6 +29,7 @@ from port_113_features import (
     patch_zoom_and_focal_cycling,
     replace_once,
 )
+from port_113_recipes import compile_looks, patch_recipe_capture
 from port_113_settings import patch_settings, patch_settings_resources
 
 
@@ -265,6 +266,8 @@ def find_sdk_tool(name):
 
 
 def assemble_dexes(args, decoded, out_dir):
+    compile_looks(decoded, args.java, args.d8, args.android_jar, ROOT / "tools/apktool.jar")
+    patch_recipe_capture(decoded)
     out_dir.mkdir(parents=True, exist_ok=True)
     for name, source_dir in DEX_DIRS.items():
         subprocess.run([

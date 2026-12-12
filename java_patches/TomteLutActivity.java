@@ -374,7 +374,7 @@ public final class TomteLutActivity extends Activity {
         pill.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                openLookPicker();
+                showImportOptions();
             }
         });
         return pill;
@@ -441,6 +441,20 @@ public final class TomteLutActivity extends Activity {
         startActivityForResult(intent, REQ_PICK_CUBE);
     }
 
+    private void showImportOptions() {
+        String[] items = {"Choose .cube or recipe file", "Paste a Fuji recipe", "Classic Chrome", "ETERNA / Cinema"};
+        new AlertDialog.Builder(this, dialogTheme()).setTitle("Add look")
+                .setItems(items, (dialog, index) -> {
+                    switch (index) {
+                        case 0: openLookPicker(); break;
+                        case 1: showRecipeEditor(null, ""); break;
+                        case 2: showRecipeEditor(null, "Film Simulation: Classic Chrome"); break;
+                        case 3: showRecipeEditor(null, "Name: ETERNA\nFilm Simulation: ETERNA"); break;
+                        default: break;
+                    }
+                }).show();
+    }
+
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
@@ -450,36 +464,103 @@ public final class TomteLutActivity extends Activity {
 
         mAddButton.setEnabled(false);
         mStatusLabel.setText("Adding look...");
-        mExecutor.execute(new Runnable() {
-            @Override
-            public void run() {
-                try {
-                    final TomteLutManager.LutEntry entry =
-                            TomteLutManager.importCubeUri(TomteLutActivity.this, uri);
-                    runOnUiThread(new Runnable() {
-                        @Override
-                        public void run() {
-                            if (isFinishing() || isDestroyed()) return;
-                            mAddButton.setEnabled(true);
-                            Toast.makeText(TomteLutActivity.this,
-                                    "Added \"" + entry.name + "\" to Looks",
-                                    Toast.LENGTH_SHORT).show();
-                            refreshUi();
-                        }
-                    });
-                } catch (final Throwable t) {
-                    runOnUiThread(new Runnable() {
-                        @Override
-                        public void run() {
-                            if (isFinishing() || isDestroyed()) return;
-                            mAddButton.setEnabled(true);
-                            refreshUi();
-                            showErrorDialog("Couldn't add look", t);
-                        }
-                    });
-                }
+        mExecutor.execute(() -> {
+            try {
+                TomteLutManager.LutEntry entry = TomteLutManager.importLookUri(this, uri);
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    mAddButton.setEnabled(true);
+                    refreshUi();
+                    if (entry.recipe != null) showRecipeDetails(entry);
+                    else Toast.makeText(this, "Added " + entry.name + " to Looks", Toast.LENGTH_SHORT).show();
+                });
+            } catch (IOException | RuntimeException error) {
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    mAddButton.setEnabled(true);
+                    refreshUi();
+                    showErrorDialog("Couldn't add look", error);
+                });
             }
         });
+    }
+
+    private void showRecipeEditor(TomteLutManager.LutEntry entry, String recipeText) {
+        LinearLayout body = new LinearLayout(this);
+        body.setPadding(dp(20), dp(8), dp(20), dp(8));
+        body.setOrientation(LinearLayout.VERTICAL);
+        EditText input = new EditText(this);
+        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        input.setGravity(Gravity.TOP);
+        input.setHint("Film Simulation: Classic Chrome");
+        input.setText(recipeText);
+        input.setMinLines(4);
+        input.setMaxLines(12);
+        body.addView(input, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        TextView description = new TextView(this);
+        description.setText("Colour, tone, white-balance shifts, grain strength and sharpness use Pixel Looks. "
+                + "In Photo mode, supported exposure, fixed ISO, shutter limits and white balance guide capture. "
+                + "See recipe details for the status of each imported setting.");
+        body.addView(description);
+        AlertDialog editor = new AlertDialog.Builder(this, dialogTheme())
+                .setTitle(entry == null ? "Add Fuji recipe" : "Edit Fuji recipe")
+                .setView(body)
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Save", null).create();
+        editor.show();
+        editor.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
+            String source = input.getText().toString();
+            if (source.trim().isEmpty()) {
+                input.setError("Enter or paste a recipe.");
+                return;
+            }
+            View save = editor.getButton(AlertDialog.BUTTON_POSITIVE);
+            save.setEnabled(false);
+            mExecutor.execute(() -> {
+                try {
+                    TomteLutManager.LutEntry saved = TomteLutManager.saveRecipe(this, source, "", entry);
+                    runOnUiThread(() -> {
+                        if (isFinishing() || isDestroyed()) return;
+                        editor.dismiss();
+                        refreshUi();
+                        if (entry == null) showRecipeDetails(saved);
+                    });
+                } catch (IOException | RuntimeException error) {
+                    runOnUiThread(() -> {
+                        if (isFinishing() || isDestroyed() || !editor.isShowing()) return;
+                        save.setEnabled(true);
+                        input.setError(error.getMessage());
+                    });
+                }
+            });
+        });
+    }
+
+    private void showRecipeDetails(TomteLutManager.LutEntry entry) {
+        TextView message = new TextView(this);
+        message.setPadding(dp(24), dp(8), dp(24), dp(12));
+        message.setTextIsSelectable(true);
+        message.setText(entry.recipe.describe());
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(message);
+        new AlertDialog.Builder(this, dialogTheme()).setTitle(entry.name)
+                .setView(scroll)
+                .setNegativeButton("Close", null)
+                .setNeutralButton("Original", (dialog, which) -> {
+                    TextView source = new TextView(this);
+                    source.setPadding(dp(24), dp(8), dp(24), dp(12));
+                    source.setTextIsSelectable(true);
+                    source.setText(entry.originalRecipe);
+                    ScrollView sourceScroll = new ScrollView(this);
+                    sourceScroll.addView(source);
+                    new AlertDialog.Builder(this, dialogTheme()).setTitle("Original recipe")
+                            .setView(sourceScroll).setPositiveButton("Close", null).show();
+                })
+                .setPositiveButton("Edit recipe", (dialog, which) ->
+                        showRecipeEditor(entry, entry.recipe.editableText()))
+                .show();
     }
 
     private void showErrorDialog(String title, Throwable t) {
@@ -955,6 +1036,9 @@ public final class TomteLutActivity extends Activity {
         root.setClipToPadding(false);
         root.setPadding(dp(20), dp(12), dp(20), dp(8));
         scroll.addView(root);
+        if (entry.recipe != null) {
+            root.addView(buildSubheaderPill("Recipe details", view -> showRecipeDetails(entry)));
+        }
 
         final ImageView previewView = new ImageView(this);
         previewView.setScaleType(ImageView.ScaleType.CENTER_CROP);

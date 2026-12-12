@@ -105,6 +105,9 @@ public final class TomteLutManager {
         public long version;
         public long createdAt;
         public int accentRgb;
+        FujiRecipe recipe;
+        String originalRecipe;
+        long recipeRevision;
 
         LutEntry(int id, String name, int size, float intensity,
                  float[] domainMin, float[] domainMax, long version, int accentRgb) {
@@ -122,6 +125,9 @@ public final class TomteLutManager {
 
         void copyTuningFrom(LutEntry src) {
             this.createdAt = src.createdAt;
+            this.recipe = src.recipe;
+            this.originalRecipe = src.originalRecipe;
+            this.recipeRevision = src.recipeRevision;
             this.intensity = src.intensity;
             this.liveIntensity = src.liveIntensity;
             this.halation = src.halation;
@@ -286,6 +292,7 @@ public final class TomteLutManager {
                 return Uri.fromFile(file);
             }
             enqueuePreviewsLocked(ctx, e);
+            if (e.recipeRevision != 0) return Uri.fromFile(file);
         }
         return Uri.parse("https://www.gstatic.com/aiux/gca/sauce/v1/sauce_onboarding_"
                 + clampedScene + "_s0.jpeg");
@@ -301,13 +308,21 @@ public final class TomteLutManager {
     }
 
     public static synchronized LutEntry commitParsedCube(Context ctx, ParsedCube parsed, String customName) throws IOException {
+        return commitLook(ctx, parsed, customName, null, null);
+    }
+
+    private static synchronized LutEntry commitLook(Context ctx, ParsedCube parsed, String customName,
+                                                     FujiRecipe recipe, LutEntry previous) throws IOException {
         ensureInitialized(ctx);
-        if (sEntries.size() >= MAX_SLOTS) {
+        if (previous != null && findEntryLocked(previous.id) != previous) {
+            throw new IOException("This recipe changed. Reopen it and try again.");
+        }
+        if (previous == null && sEntries.size() >= MAX_SLOTS) {
             throw new IOException("Maximum of " + MAX_SLOTS + " user 3D LUTs reached.");
         }
-        int freeId = -1;
+        int freeId = previous == null ? -1 : previous.id;
         for (int candidate = BASE_LOOK_ID; candidate < BASE_LOOK_ID + MAX_SLOTS; candidate++) {
-            if (findEntryLocked(candidate) == null) {
+            if (freeId < 0 && findEntryLocked(candidate) == null) {
                 freeId = candidate;
                 break;
             }
@@ -329,18 +344,31 @@ public final class TomteLutManager {
                 freeId, finalName, parsed.size, 1.0f,
                 parsed.domainMin.clone(), parsed.domainMax.clone(), nextPreviewVersionLocked(), accent);
         entry.createdAt = System.currentTimeMillis();
+        if (previous != null) entry.copyTuningFrom(previous);
+        if (recipe != null) {
+            entry.recipe = recipe;
+            entry.originalRecipe = previous == null ? recipe.source : previous.originalRecipe;
+            entry.recipeRevision = entry.version;
+            if (previous == null || previous.recipe.grain() != recipe.grain()) entry.grain = recipe.grain();
+            if (previous == null || previous.recipe.sharpness() != recipe.sharpness()) entry.sharpness = recipe.sharpness();
+        }
 
+        int index = previous == null ? sEntries.size() : sEntries.indexOf(previous);
         boolean saved = false;
         try {
             writeBinaryLut(ctx, entry, data);
-            sEntries.add(entry);
+            if (previous == null) sEntries.add(entry); else sEntries.set(index, entry);
             saveMetadataLocked(ctx);
             saved = true;
         } finally {
             if (!saved) {
-                sEntries.remove(entry);
-                binFile(ctx, freeId).delete();
+                if (previous == null) sEntries.remove(entry); else sEntries.set(index, previous);
+                binFile(ctx, entry).delete();
             }
+        }
+        if (previous != null) {
+            binFile(ctx, previous).delete();
+            deletePreviewsForId(ctx, entry.id);
         }
         if (!pushSlotToNativeSafe(entry, data)) sNativeSynced = false;
         enqueuePreviewsLocked(ctx.getApplicationContext(), entry);
@@ -351,6 +379,42 @@ public final class TomteLutManager {
     public static LutEntry importCubeUri(Context ctx, Uri uri) throws IOException {
         ParsedCube parsed = parseCubeUri(ctx, uri);
         return commitParsedCube(ctx, parsed, null);
+    }
+
+    static LutEntry importLookUri(Context ctx, Uri uri) throws IOException {
+        String name = queryDisplayName(ctx, uri);
+        if (!name.matches("(?i).*\\.(fp[123]|json|txt|xml)$")) return importCubeUri(ctx, uri);
+        String fallback = name.replaceFirst("(?i)\\.(fp[123]|json|txt|xml)$", "");
+        try (InputStream input = ctx.getContentResolver().openInputStream(uri)) {
+            if (input == null) throw new IOException("Cannot open selected recipe.");
+            return saveRecipe(ctx, FujiRecipe.read(input), fallback, null);
+        }
+    }
+
+    static LutEntry saveRecipe(Context ctx, String source, String name, LutEntry previous) throws IOException {
+        FujiRecipe recipe = FujiRecipe.parse(source, name);
+        ParsedCube parsed = new ParsedCube(recipe.name, FujiColor.GRID, new float[]{0, 0, 0},
+                new float[]{1, 1, 1}, FujiColor.lut(recipe));
+        if (previous == null) return commitLook(ctx, parsed, null, recipe, null);
+        synchronized (TomteLutManager.class) {
+            LutEntry current = findEntryLocked(previous.id);
+            if (current == null || previous.recipeRevision != current.recipeRevision
+                    || previous.createdAt != current.createdAt) {
+                throw new IOException("This recipe changed. Reopen it and try again.");
+            }
+            return commitLook(ctx, parsed, null, recipe, current);
+        }
+    }
+
+    static synchronized FujiRecipe recipeForCapture(int lookId, int mode) {
+        return mode == 1 ? recipeForLook(lookId) : null;
+    }
+
+    static synchronized FujiRecipe recipeForLook(int lookId) {
+        if (!isUserLutId(lookId)) return null;
+        // Selection happens after the manager initializes and publishes the Look.
+        LutEntry e = findEntryLocked(lookId);
+        return e == null ? null : e.recipe;
     }
 
     public static synchronized float getIntensityStep(int lookId) {
@@ -724,7 +788,7 @@ public final class TomteLutManager {
             sEntries.add(index, entry);
             throw ex;
         }
-        File bin = binFile(ctx, lookId);
+        File bin = binFile(ctx, entry);
         if (bin.exists()) bin.delete();
         deletePreviewsForId(ctx, lookId);
         try {
@@ -893,8 +957,9 @@ public final class TomteLutManager {
         return dir;
     }
 
-    private static File binFile(Context ctx, int lookId) {
-        return new File(lutDir(ctx), "lut_" + lookId + ".bin");
+    private static File binFile(Context ctx, LutEntry entry) {
+        String version = entry.recipeRevision == 0 ? "" : "_" + entry.recipeRevision;
+        return new File(lutDir(ctx), "lut_" + entry.id + version + ".bin");
     }
 
     private static File previewFile(Context ctx, int lookId, long version, int scene) {
@@ -916,7 +981,7 @@ public final class TomteLutManager {
     }
 
     private static void writeBinaryLut(Context ctx, LutEntry entry, float[] rgb) throws IOException {
-        File outFile = binFile(ctx, entry.id);
+        File outFile = binFile(ctx, entry);
         int floatCount = entry.size * entry.size * entry.size * 3;
         ByteBuffer buf = ByteBuffer.allocate(floatCount * 4).order(ByteOrder.LITTLE_ENDIAN);
         buf.asFloatBuffer().put(rgb, 0, floatCount);
@@ -932,7 +997,7 @@ public final class TomteLutManager {
     }
 
     private static float[] readBinaryLut(Context ctx, LutEntry entry) throws IOException {
-        File inFile = binFile(ctx, entry.id);
+        File inFile = binFile(ctx, entry);
         if (!inFile.exists()) return null;
         try (DataInputStream dis = new DataInputStream(
                 new BufferedInputStream(new FileInputStream(inFile), 32768))) {
@@ -988,7 +1053,17 @@ public final class TomteLutManager {
                 entry.warmth = clampSignedOr((float) o.optDouble("warmth", 0.0), 0.0f);
                 entry.sharpness = Math.max(0.0f, Math.min(2.0f, (float) o.optDouble("sharpness", 1.0)));
                 entry.grain = clamp01Or((float) o.optDouble("grain", 0.0), 0.0f);
-                if (binFile(ctx, id).exists()) {
+                entry.recipeRevision = o.optLong("recipeRevision", 0);
+                if (entry.recipeRevision != 0) {
+                    try {
+                        String stored = o.optString("recipe");
+                        entry.originalRecipe = o.optString("originalRecipe", stored);
+                        entry.recipe = FujiRecipe.parse(stored, name);
+                    } catch (IOException ignored) {
+                        // The stored LUT remains usable if the recipe cannot be parsed by this build.
+                    }
+                }
+                if (binFile(ctx, entry).exists()) {
                     sEntries.add(entry);
                     sLastPreviewVersion = Math.max(sLastPreviewVersion, version);
                 }
@@ -1006,6 +1081,13 @@ public final class TomteLutManager {
                 o.put("size", e.size);
                 o.put("intensity", e.intensity);
                 o.put("version", e.version);
+                if (e.recipeRevision != 0) {
+                    o.put("recipeRevision", e.recipeRevision);
+                    if (e.recipe != null) o.put("recipe", e.recipe.source);
+                    if (e.originalRecipe != null && (e.recipe == null || !e.originalRecipe.equals(e.recipe.source))) {
+                        o.put("originalRecipe", e.originalRecipe);
+                    }
+                }
                 o.put("createdAt", e.createdAt);
                 o.put("accent", e.accentRgb);
                 o.put("domMin", toJsonArray(e.domainMin));
@@ -1132,7 +1214,7 @@ public final class TomteLutManager {
                                                    float halation, float fade, float vignette) {
         if (ctx == null) return null;
         ensureInitialized(ctx);
-        Bitmap base = loadBaseSampleBitmap(ctx, 0);
+        Bitmap base = loadBaseSampleBitmap(ctx, 0, offlinePreview(id));
         if (base == null) return null;
         try {
             int w = base.getWidth();
@@ -1159,7 +1241,7 @@ public final class TomteLutManager {
     private static void generatePreview(Context ctx, int id, long version, float intensity,
                                         float halation, float fade, float vignette,
                                         int scene, File dst) {
-        Bitmap base = loadBaseSampleBitmap(ctx, scene);
+        Bitmap base = loadBaseSampleBitmap(ctx, scene, offlinePreview(id));
         if (base == null) return;
         Bitmap out = null;
         File temp = null;
@@ -1206,7 +1288,12 @@ public final class TomteLutManager {
         PREVIEW_EXECUTOR.execute(() -> callback.accept(BitmapFactory.decodeFile(f.getAbsolutePath())));
     }
 
-    private static Bitmap loadBaseSampleBitmap(Context ctx, int scene) {
+    private static synchronized boolean offlinePreview(int lookId) {
+        LutEntry e = findEntryLocked(lookId);
+        return e != null && e.recipeRevision != 0;
+    }
+
+    private static Bitmap loadBaseSampleBitmap(Context ctx, int scene, boolean offline) {
         File baseDir = new File(ctx.getCacheDir(), "user_luts/base");
         if (!baseDir.exists()) baseDir.mkdirs();
         File cached = new File(baseDir, "base_s" + scene + ".jpg");
@@ -1216,7 +1303,7 @@ public final class TomteLutManager {
         }
         // All preview jobs share this worker. A failed download can use the offline sample
         // for subsequent LUTs without repeating network timeouts for the same scene.
-        if (sBaseDownloadAttempted[scene]) return buildSyntheticSampleBitmap(scene);
+        if (offline || sBaseDownloadAttempted[scene]) return buildSyntheticSampleBitmap(scene);
         sBaseDownloadAttempted[scene] = true;
         String[] urls = new String[]{
                 "https://www.gstatic.com/aiux/gca/sauce/v1/sauce_onboarding_" + scene + "_s0.jpeg",

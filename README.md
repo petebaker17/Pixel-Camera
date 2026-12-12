@@ -47,6 +47,8 @@ This repository provides **comprehensive reverse-engineering research**, **devic
 
 ## Key Features Unlocked
 
+This fork adds [Fuji recipe import and capture controls](docs/FUJI_RECIPES.md) to the 11.3 Custom Looks build.
+
 | Feature | Description | Supported Devices |
 | :--- | :--- | :---: |
 | **10 Camera Looks** | Pixel 11 signature color profiles with real-time live viewfinder OpenGL preview. | Pixel 6 → 10 |

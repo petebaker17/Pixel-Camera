@@ -1,0 +1,73 @@
+#!/usr/bin/env python3
+"""Build the Fuji recipe update from the official 11.3 Custom Looks 1.1.6 bundle."""
+
+import argparse
+import hashlib
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+from zipfile import ZIP_DEFLATED, ZipFile
+
+from port_113_recipes import compile_looks, patch_recipe_capture
+
+UPSTREAM_SHA256 = "877122bf54ece01dc1d4558f4f522fd2ccd190906d3416a24f196e75d4aafc74"
+PAYLOAD = "camera-11.3/"
+UPDATED_DEXES = {"classes.dex": "smali", "classes3.dex": "smali_classes3"}
+MANIFEST = "META-INF/MANIFEST.MF"
+
+
+def build(args):
+    with args.upstream.open("rb") as original:
+        if hashlib.file_digest(original, "sha256").hexdigest() != UPSTREAM_SHA256:
+            raise ValueError("Select the official GitHub Pixel Camera 1.1.6 Morphe bundle.")
+    if args.output == args.upstream:
+        raise ValueError("Choose a separate output path.")
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+
+    with ZipFile(args.upstream) as original, tempfile.TemporaryDirectory(
+            prefix="fuji-recipes-", dir=args.output.parent) as directory:
+        work = Path(directory)
+        input_apk = work / "code.apk"
+        with ZipFile(input_apk, "w") as apk:
+            for name in ("classes.dex", "classes2.dex", "classes3.dex", "classes4.dex"):
+                apk.writestr(name, original.read(PAYLOAD + name))
+        decoded = work / "decoded"
+        subprocess.run([
+            args.java, "-jar", args.apktool, "d", "-r", "--no-assets", "-o", decoded, input_apk,
+        ], check=True)
+        compile_looks(decoded, args.java, args.d8, args.android_jar, args.apktool)
+        patch_recipe_capture(decoded)
+
+        for name, source in UPDATED_DEXES.items():
+            subprocess.run([
+                args.java, "-cp", args.patcher, "com.android.tools.smali.smali.Main",
+                "assemble", "-o", work / name, decoded / source,
+            ], check=True)
+        result_path = work / args.output.name
+        with ZipFile(result_path, "w", compression=ZIP_DEFLATED, compresslevel=6) as result:
+            for info in original.infolist():
+                if info.filename == MANIFEST:
+                    manifest = original.read(info).decode("utf-8")
+                    manifest = re.sub(r"(?m)^Name: .+?\r?$", "Name: Pixel Camera 1.1.6 with Fuji Recipes\r", manifest)
+                    manifest = re.sub(r"(?m)^Source: .+?\r?$",
+                                      "Source: https://github.com/petebaker17/Pixel-Camera\r", manifest)
+                    result.writestr(info, manifest)
+                elif info.filename.startswith(PAYLOAD) and info.filename[len(PAYLOAD):] in UPDATED_DEXES:
+                    result.write(work / info.filename[len(PAYLOAD):], info.filename)
+                else:
+                    with original.open(info) as source, result.open(info, "w") as target:
+                        shutil.copyfileobj(source, target)
+        result_path.replace(args.output)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ("upstream", "java", "apktool", "d8", "android-jar", "patcher", "output"):
+        parser.add_argument("--" + name, required=True, type=lambda value: Path(value).resolve())
+    build(parser.parse_args())
+
+
+if __name__ == "__main__":
+    main()
