@@ -1,9 +1,9 @@
 {
-  "version": "1.1.8",
+  "version": "1.1.9",
   "patches": [
     {
       "name": "Pixel Camera 11.3 Custom Looks Beta",
-      "description": "Pixel Camera 11.3 Custom Looks with local Fuji recipe import and Photo capture controls. Requires the complete Pixel Camera 11.3.038.1025013078.20 APKM and Android 17.",
+      "description": "Pixel Camera 11.3 with Fuji recipes, optional on-device Magic Capture, and Video Boost startup settings. Requires the complete Pixel Camera 11.3.038.1025013078.20 APKM and Android 17.",
       "default": true,
       "dependencies": [],
       "compatiblePackages": [
