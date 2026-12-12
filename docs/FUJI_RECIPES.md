@@ -27,7 +27,7 @@ The release workflow builds and checks a new version on each push to this fork's
 
 ## Build and install
 
-Generate a Morphe bundle from the [official 1.1.6 Custom Looks release](https://github.com/Akshayykadam/Pixel-Camera/releases/tag/1.1.6). The builder checks the input bundle's SHA-256 and retains the upstream resources, stock APK compatibility checks and native library. Use JDK 17 or newer, APKTool 2.12.1, Android SDK Build Tools 36 and the Morphe Desktop CLI.
+Generate a Morphe bundle from the [official 1.1.6 Custom Looks release](https://github.com/Akshayykadam/Pixel-Camera/releases/tag/1.1.6). The builder checks the input bundle's SHA-256 and retains the upstream resources, stock APK compatibility checks and native library. Use JDK 21 or newer, APKTool 2.12.1, Android SDK Build Tools 36 and the Morphe Desktop CLI.
 
 ```sh
 python3 morphe-patches/parity/build_recipe_bundle.py \
