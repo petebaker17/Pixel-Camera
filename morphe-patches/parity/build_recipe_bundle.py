@@ -50,7 +50,8 @@ def build(args):
             for info in original.infolist():
                 if info.filename == MANIFEST:
                     manifest = original.read(info).decode("utf-8")
-                    manifest = re.sub(r"(?m)^Name: .+?\r?$", "Name: Pixel Camera 1.1.6 with Fuji Recipes\r", manifest)
+                    manifest = re.sub(r"(?m)^Name: .+?\r?$", "Name: Pixel Camera with Fuji Recipes\r", manifest)
+                    manifest = re.sub(r"(?m)^Version: .+?\r?$", f"Version: {args.version}\r", manifest)
                     manifest = re.sub(r"(?m)^Source: .+?\r?$",
                                       "Source: https://github.com/petebaker17/Pixel-Camera\r", manifest)
                     result.writestr(info, manifest)
@@ -66,7 +67,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("upstream", "java", "apktool", "d8", "android-jar", "patcher", "output"):
         parser.add_argument("--" + name, required=True, type=lambda value: Path(value).resolve())
-    build(parser.parse_args())
+    parser.add_argument("--version", default="1.1.6", help="Version recorded in the Morphe bundle")
+    args = parser.parse_args()
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", args.version):
+        parser.error("--version must be in major.minor.patch form")
+    build(args)
 
 
 if __name__ == "__main__":

@@ -19,6 +19,12 @@ Recipe presets and previews are generated on the phone. The recipe code has no m
 
 These are uncalibrated film simulation approximations. Capture controls are scoped to ordinary **Photo** mode. The colour transform can render anywhere the mod supports the selected Custom Look. A device test is still needed to check how the capture controls interact with lens selection, Pixel HDR+, the live viewfinder, and saved EXIF.
 
+## Add the Morphe source
+
+[Add Pixel Camera Fuji Recipes to Morphe](https://morphe.software/add-source?github=petebaker17/Pixel-Camera&name=Pixel%20Camera%20Fuji%20Recipes&app=com.google.android.GoogleCamera), or enter `https://github.com/petebaker17/Pixel-Camera` in **Sources → Add → Remote**. The [Releases page](https://github.com/petebaker17/Pixel-Camera/releases) also has the bundle for local import.
+
+The release workflow builds and checks a new version on each push to this fork's `main` branch. After the release asset is available, it updates the root Morphe source manifest and changelog. Morphe can then fetch the updated patch and repatch your camera with the same stock APKM.
+
 ## Build and install
 
 Generate a Morphe bundle from the [official 1.1.6 Custom Looks release](https://github.com/Akshayykadam/Pixel-Camera/releases/tag/1.1.6). The builder checks the input bundle's SHA-256 and retains the upstream resources, stock APK compatibility checks and native library. Use JDK 17 or newer, APKTool 2.12.1, Android SDK Build Tools 36 and the Morphe Desktop CLI.

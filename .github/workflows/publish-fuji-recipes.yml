@@ -1,0 +1,98 @@
+name: Publish Fuji recipe bundle
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publish-fuji-recipes
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'petebaker17/Pixel-Camera' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Check out the build commit
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Set up Java 17
+        uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Fetch verified build inputs
+        run: |
+          mkdir -p build/release-tools
+          cd build/release-tools
+          curl --fail --silent --show-error --location --retry 3 \
+            https://github.com/Akshayykadam/Pixel-Camera/releases/download/1.1.6/morphe-patches-pixelcamera-1.1.6.mpp -o upstream.mpp
+          curl --fail --silent --show-error --location --retry 3 \
+            https://github.com/iBotPeaches/Apktool/releases/download/v2.12.1/apktool_2.12.1.jar -o apktool.jar
+          curl --fail --silent --show-error --location --retry 3 \
+            https://github.com/MorpheApp/morphe-desktop/releases/download/v1.18.1/morphe-desktop-1.18.1-all.jar -o morphe-desktop.jar
+          sha256sum -c <<'CHECKSUMS'
+          877122bf54ece01dc1d4558f4f522fd2ccd190906d3416a24f196e75d4aafc74  upstream.mpp
+          66cf4524a4a45a7f56567d08b2c9b6ec237bcdd78cee69fd4a59c8a0243aeafa  apktool.jar
+          1b506ab5f03d16a2f65026d5e0e1910d01fc1e2152f21eaeb44ed2f30856597b  morphe-desktop.jar
+          CHECKSUMS
+          if [[ ! -x "$ANDROID_HOME/build-tools/36.0.0/d8" || ! -f "$ANDROID_HOME/platforms/android-36/android.jar" ]]; then
+            sdkmanager 'build-tools;36.0.0' 'platforms;android-36'
+          fi
+
+      - name: Build and check the Morphe bundle
+        run: |
+          version="1.1.$((6 + GITHUB_RUN_NUMBER))"
+          filename="morphe-patches-pixelcamera-${version}.mpp"
+          python3 morphe-patches/parity/build_recipe_bundle.py \
+            --upstream build/release-tools/upstream.mpp --java "$JAVA_HOME/bin/java" \
+            --apktool build/release-tools/apktool.jar --patcher build/release-tools/morphe-desktop.jar \
+            --d8 "$ANDROID_HOME/build-tools/36.0.0/d8" --android-jar "$ANDROID_HOME/platforms/android-36/android.jar" \
+            --version "$version" --output "build/$filename"
+          java -jar build/release-tools/morphe-desktop.jar list-patches \
+            --patches "build/$filename" --with-packages --with-versions --out build/patches-check.txt
+          cat build/patches-check.txt
+          grep -F 'Pixel Camera 11.3 Custom Looks Beta' build/patches-check.txt
+          grep -F 'com.google.android.GoogleCamera' build/patches-check.txt
+          grep -F '11.3.038.1025013078.20' build/patches-check.txt
+          printf 'VERSION=%s\nFILENAME=%s\n' "$version" "$filename" >> "$GITHUB_ENV"
+
+      - name: Publish release and Morphe metadata
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "$(git ls-remote origin refs/heads/main | cut -f1)" != "$GITHUB_SHA" ]]; then
+            echo 'A newer main commit will be published by its own run.'
+            exit 0
+          fi
+          tag="v$VERSION"
+          if ! gh release view "$tag" --json publishedAt > build/release.json; then
+            gh release create "$tag" "build/$FILENAME" --target "$GITHUB_SHA" --latest \
+              --title "Pixel Camera with Fuji Recipes $VERSION" \
+              --notes "Custom Looks with Fuji recipes for stock Pixel Camera 11.3.038.1025013078.20. Built from $GITHUB_SHA."
+          fi
+          if [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq '.object.sha')" != "$GITHUB_SHA" ]]; then
+            echo "::error::Release tag $tag points to a different commit."
+            exit 1
+          fi
+          published_at="$(gh release view "$tag" --json publishedAt --jq '.publishedAt')"
+          gh release download "$tag" --pattern "$FILENAME" --dir build/published
+          cmp "build/$FILENAME" "build/published/$FILENAME" || \
+            unzip -p "build/published/$FILENAME" META-INF/MANIFEST.MF | grep -F "Version: $VERSION"
+          python3 morphe-patches/parity/write_recipe_release_metadata.py --version "$VERSION" \
+            --published-at "$published_at" --repository "$GITHUB_REPOSITORY" \
+            --commit "$GITHUB_SHA" --filename "$FILENAME"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add patches-bundle.json patches-list.json CHANGELOG.md
+          if ! git diff --cached --quiet; then
+            git commit -m "Publish Morphe bundle $VERSION"
+            git push origin HEAD:refs/heads/main
+          fi
