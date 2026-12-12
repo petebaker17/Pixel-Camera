@@ -16,7 +16,49 @@ LOOK = f"    sget v0, {HELPER}->sSelectedLookId:I\n"
 MODE = f"    sget v1, {HELPER}->sCurrentModeOrdinal:I\n"
 
 
+def patch_manual_white_balance_keys(decoded):
+    primary = decoded / "smali"
+    secondary = decoded / "smali_classes2"
+    request_key = "Landroid/hardware/camera2/CaptureRequest$Key;"
+    optional = "Lj$/util/Optional;"
+    factors = f"    sget-object v0, Ltsc;->b:{request_key}"
+    # The vendor tag lookup can return null. Carry its absence into Losl.
+    replace_once(primary / "osr.smali", (
+        factors + f"\n\n    invoke-static {{v0}}, {optional}->of(Ljava/lang/Object;){optional}"
+    ), (
+        factors + f"\n\n    invoke-static {{v0}}, {optional}->ofNullable(Ljava/lang/Object;){optional}"
+    ), ".method public final synthetic a()Ljava/lang/Object;")
+
+    # Manual white balance sends the mode and factors as a pair. Use the
+    # existing empty request set if either vendor tag is unavailable.
+    has_manual_setting = (
+        "    if-eqz v4, :cond_5\n\n"
+        "    invoke-virtual {v0}, Lymt;->c()Ljava/lang/Object;"
+    )
+    replace_once(secondary / "qco.smali", has_manual_setting, (
+        "    if-eqz v4, :cond_5\n\n"
+        f"    iget-object v4, p0, Losl;->h:{optional}\n"
+        f"    invoke-virtual {{v4}}, {optional}->isPresent()Z\n"
+        "    move-result v4\n"
+        "    if-eqz v4, :cond_5\n\n"
+        f"    iget-object v4, p0, Losl;->i:{optional}\n"
+        f"    invoke-virtual {{v4}}, {optional}->isPresent()Z\n"
+        "    move-result v4\n"
+        "    if-eqz v4, :cond_5\n\n"
+        "    invoke-virtual {v0}, Lymt;->c()Ljava/lang/Object;"
+    ), ".method public final synthetic a()Ljava/lang/Object;")
+
+    # The live-control callbacks read the same keys directly.
+    mode = f"    sget-object v1, Ltsc;->a:{request_key}"
+    send = "    invoke-interface {p0, p1}, Lvec;->t(Ljava/util/Set;)V"
+    for callback in (primary / "ppc.smali", secondary / "qow.smali"):
+        replace_once(callback, mode, mode + "\n\n    if-eqz v1, :skip_manual_awb")
+        replace_once(callback, factors, factors + "\n\n    if-eqz v0, :skip_manual_awb")
+        replace_once(callback, send, send + "\n\n    :skip_manual_awb")
+
+
 def patch_recipe_capture(decoded):
+    patch_manual_white_balance_keys(decoded)
     helpers = decoded / "smali_classes3" / HELPER_PACKAGE / "TomteInitHelper.smali"
     # Use the same three noise-reduction paths as the existing Photo settings.
     nr = ".method public static getNoiseReductionMode()I"
