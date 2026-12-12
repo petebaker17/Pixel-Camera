@@ -64,7 +64,7 @@ def build(args):
                         shutil.copyfileobj(source, target)
         # Smali assembly accepts incompatible register types at branch joins.
         # Check the camera paths we patch before handing the bundle to Morphe.
-        audited_classes = ["mtm", "mwt", "rrw", "osr", "qco", "ppc", "qow"]
+        audited_classes = ["mtm", "mwt", "rrw", "osr", "qco", "ppc", "qow", "ksv", "ndu", "noj"]
         subprocess.run([
             args.java, "--class-path", args.patcher, Path(__file__).with_name("CheckCameraDex.java"),
             result_path, *(f"L{name};" for name in audited_classes),

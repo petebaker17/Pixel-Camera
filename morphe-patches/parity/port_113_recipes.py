@@ -14,14 +14,41 @@ ROOT = HERE.parents[1]
 CAPTURE = f"L{HELPER_PACKAGE}/FujiCapture;"
 LOOK = f"    sget v0, {HELPER}->sSelectedLookId:I\n"
 MODE = f"    sget v1, {HELPER}->sCurrentModeOrdinal:I\n"
+REQUEST_KEY = "Landroid/hardware/camera2/CaptureRequest$Key;"
+
+
+def patch_hybrid_ae_support(decoded):
+    hybrid_ae_key = f"Ltrx;->a:{REQUEST_KEY}"
+    # HDRnet depends on this vendor tag. Gate the shared flag reads so the
+    # request builder and the rest of the pipeline agree on the fallback.
+    flag_name = "    iget-object v0, p1, Lkqg;->a:Ljava/lang/String;"
+    for method in ("n", "u"):
+        replace_once(decoded / "smali_classes2/ksv.smali", flag_name, flag_name + (
+            '\n\n    const-string v1, "hdrnet_enabled"\n'
+            "    invoke-virtual {v1, v0}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z\n"
+            "    move-result v1\n"
+            "    if-eqz v1, :stock_hdrnet_policy\n"
+            f"    sget-object v1, {hybrid_ae_key}\n"
+            "    if-nez v1, :stock_hdrnet_policy\n"
+            "    const/4 v0, 0x0\n"
+            "    return v0\n"
+            "    :stock_hdrnet_policy"
+        ), f".method public final {method}(Lkqi;)Z")
+
+    # Callers can also request this preset directly with a boolean. Use the
+    # stock standard AE set when the enhanced preset's key is absent.
+    enhanced_ae = "    if-eqz p0, :cond_0"
+    replace_once(decoded / "smali/noj.smali", enhanced_ae, enhanced_ae + (
+        f"\n\n    sget-object v3, {hybrid_ae_key}\n"
+        "    if-eqz v3, :cond_0"
+    ), ".method public static U(Z)Lyvx;")
 
 
 def patch_manual_white_balance_keys(decoded):
     primary = decoded / "smali"
     secondary = decoded / "smali_classes2"
-    request_key = "Landroid/hardware/camera2/CaptureRequest$Key;"
     optional = "Lj$/util/Optional;"
-    factors = f"    sget-object v0, Ltsc;->b:{request_key}"
+    factors = f"    sget-object v0, Ltsc;->b:{REQUEST_KEY}"
     # The vendor tag lookup can return null. Carry its absence into Losl.
     replace_once(primary / "osr.smali", (
         factors + f"\n\n    invoke-static {{v0}}, {optional}->of(Ljava/lang/Object;){optional}"
@@ -49,7 +76,7 @@ def patch_manual_white_balance_keys(decoded):
     ), ".method public final synthetic a()Ljava/lang/Object;")
 
     # The live-control callbacks read the same keys directly.
-    mode = f"    sget-object v1, Ltsc;->a:{request_key}"
+    mode = f"    sget-object v1, Ltsc;->a:{REQUEST_KEY}"
     send = "    invoke-interface {p0, p1}, Lvec;->t(Ljava/util/Set;)V"
     for callback in (primary / "ppc.smali", secondary / "qow.smali"):
         replace_once(callback, mode, mode + "\n\n    if-eqz v1, :skip_manual_awb")
@@ -58,6 +85,7 @@ def patch_manual_white_balance_keys(decoded):
 
 
 def patch_recipe_capture(decoded):
+    patch_hybrid_ae_support(decoded)
     patch_manual_white_balance_keys(decoded)
     helpers = decoded / "smali_classes3" / HELPER_PACKAGE / "TomteInitHelper.smali"
     # Use the same three noise-reduction paths as the existing Photo settings.
