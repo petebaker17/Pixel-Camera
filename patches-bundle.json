@@ -1,7 +1,7 @@
 {
-  "created_at": "2026-12-09T22:57:00",
-  "description": "Pixel Camera 11.3 (v1.1.6): Ported to Pixel Camera 11.3.038.1025013078.20 with Custom Looks (.cube 3D LUT import, live viewfinder preview, capture rendering, intensity & polish controls), Gallery Selector (TomtePhotoViewer), Video HDR settings integration, 24-hour Photo Timestamp option, 10 Camera Looks with capture-time Look preservation, Front Backlight Skin Tone & Melanin Protection, Pro Manual Controls, 10x Quick Zoom, Creator Suite, Add Me Backport (Pixel 8 Series), Separate RAW Folder, AV1 Video Encoding, 4K 60 FPS 10-bit HDR, and Clone Companion.",
-  "download_url": "https://github.com/Akshayykadam/Pixel-Camera/releases/download/1.1.6/morphe-patches-pixelcamera-1.1.6.mpp",
-  "signature_download_url": "",
-  "version": "1.1.6"
+  "created_at": "2026-12-12T08:16:56Z",
+  "description": "Pixel Camera 11.3 Custom Looks with local Fuji recipe import and Photo capture controls. Requires the complete Pixel Camera 11.3.038.1025013078.20 APKM and Android 17.",
+  "download_url": "https://github.com/petebaker17/Pixel-Camera/releases/download/v1.1.8/morphe-patches-pixelcamera-1.1.8.mpp",
+  "page_url": "https://github.com/petebaker17/Pixel-Camera/releases/tag/v1.1.8",
+  "version": "1.1.8"
 }

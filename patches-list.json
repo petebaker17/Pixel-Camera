@@ -1,16 +1,16 @@
 {
-  "version": "1.1.6",
+  "version": "1.1.8",
   "patches": [
     {
-      "name": "Pixel Camera 1.1.6",
-      "description": "Complete signed 1.1.6 feature set for the full Pixel Camera 11.3 APKM.",
+      "name": "Pixel Camera 11.3 Custom Looks Beta",
+      "description": "Pixel Camera 11.3 Custom Looks with local Fuji recipe import and Photo capture controls. Requires the complete Pixel Camera 11.3.038.1025013078.20 APKM and Android 17.",
       "default": true,
       "dependencies": [],
       "compatiblePackages": [
         {
           "packageName": "com.google.android.GoogleCamera",
           "name": "Pixel Camera",
-          "description": "Google Camera 11.1 with Tensor G5 Look processing backport",
+          "description": "Pixel Camera 11.3 with the Custom Looks and Fuji recipes backport.",
           "apkFileType": "APK_REQUIRED",
           "appIconColor": "#4285F4",
           "targets": [
@@ -21,7 +21,7 @@
               ],
               "isExperimental": false,
               "minSdk": 31,
-              "description": "Full official Pixel Camera APKM"
+              "description": "Full stock Pixel Camera APKM"
             }
           ]
         }
