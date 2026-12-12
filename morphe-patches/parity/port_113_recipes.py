@@ -105,7 +105,10 @@ def patch_recipe_capture(decoded):
         f"    iput p1, p0, {GCAM}BuildPayloadBurstSpecOptions;->recipeFrameLimit:F\n\n" + anchor
     ), ".method public final b(F)V")
     planner = decoded / "smali/mtm.smali"
-    replace_once(planner, "    return-object v0", (
+    # The final stock guard reuses p0 for a boolean on one branch. Read the
+    # manual shutter before that guard, while p0 still holds the receiver.
+    leading_short_exposure_guard = "    iget-boolean v1, p0, Lmtm;->v:Z"
+    replace_once(planner, leading_short_exposure_guard, (
         "    iget v1, p0, Lmtm;->n:F\n"
         "    const/4 v2, 0x0\n"
         "    cmpl-float v1, v1, v2\n"
@@ -119,7 +122,7 @@ def patch_recipe_capture(decoded):
         "    if-eqz v2, :recipe_stock_shutter\n"
         f"    invoke-virtual {{v0, v1}}, {GCAM}BuildPayloadBurstSpecOptions;->b(F)V\n"
         "    :recipe_stock_shutter\n"
-        "    return-object v0"
+        + leading_short_exposure_guard
     ), f".method public final a(){GCAM}BuildPayloadBurstSpecOptions;")
 
     # The obfuscated camera classes live outside the Custom Looks package.
