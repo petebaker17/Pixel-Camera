@@ -10,11 +10,12 @@ import subprocess
 import tempfile
 from zipfile import ZIP_DEFLATED, ZipFile
 
+from port_113_capture_options import patch_capture_options
 from port_113_recipes import compile_looks, patch_recipe_capture
 
 UPSTREAM_SHA256 = "877122bf54ece01dc1d4558f4f522fd2ccd190906d3416a24f196e75d4aafc74"
 PAYLOAD = "camera-11.3/"
-UPDATED_DEXES = {"classes.dex": "smali", "classes3.dex": "smali_classes3"}
+UPDATED_DEXES = {"classes.dex": "smali", "classes2.dex": "smali_classes2", "classes3.dex": "smali_classes3"}
 MANIFEST = "META-INF/MANIFEST.MF"
 
 
@@ -39,6 +40,7 @@ def build(args):
         ], check=True)
         compile_looks(decoded, args.java, args.d8, args.android_jar, args.apktool)
         patch_recipe_capture(decoded)
+        patch_capture_options(decoded)
 
         for name, source in UPDATED_DEXES.items():
             subprocess.run([

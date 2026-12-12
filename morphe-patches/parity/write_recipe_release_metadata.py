@@ -15,7 +15,7 @@ def write_metadata(version, published_at, repository, commit, filename):
     release = f"https://github.com/{repository}/releases/tag/v{version}"
     date = datetime.fromisoformat(published_at.replace("Z", "+00:00")).date()
     description = (
-        "Pixel Camera 11.3 Custom Looks with local Fuji recipe import and Photo capture controls. "
+        "Pixel Camera 11.3 with Fuji recipes, optional on-device Magic Capture, and Video Boost startup settings. "
         "Requires the complete Pixel Camera 11.3.038.1025013078.20 APKM and Android 17."
     )
     write_json(Path("patches-bundle.json"), {
@@ -41,7 +41,7 @@ def write_metadata(version, published_at, repository, commit, filename):
     if heading not in history:
         note = (
             f"{heading}\n"
-            f"- **Pixel Camera:** Fuji recipe build from [`{commit[:7]}`]"
+            f"- **Pixel Camera:** Patch bundle built from [`{commit[:7]}`]"
             f"(https://github.com/{repository}/commit/{commit}).\n\n"
         )
         changelog.write_text(note + history, encoding="utf-8")

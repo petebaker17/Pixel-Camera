@@ -76,7 +76,7 @@ jobs:
           if ! gh release view "$tag" --json publishedAt > build/release.json; then
             gh release create "$tag" "build/$FILENAME" --target "$GITHUB_SHA" --latest \
               --title "Pixel Camera with Fuji Recipes $VERSION" \
-              --notes "Custom Looks with Fuji recipes for stock Pixel Camera 11.3.038.1025013078.20. Built from $GITHUB_SHA."
+              --notes "Custom Looks with Fuji recipes, optional on-device Magic Capture, and Video Boost startup settings. Built from $GITHUB_SHA for stock Pixel Camera 11.3.038.1025013078.20."
           fi
           if [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq '.object.sha')" != "$GITHUB_SHA" ]]; then
             echo "::error::Release tag $tag points to a different commit."
