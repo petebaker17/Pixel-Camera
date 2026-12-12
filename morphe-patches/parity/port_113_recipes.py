@@ -122,6 +122,18 @@ def patch_recipe_capture(decoded):
         "    return-object v0"
     ), f".method public final a(){GCAM}BuildPayloadBurstSpecOptions;")
 
+    # The obfuscated camera classes live outside the Custom Looks package.
+    # Validate the assembled API before releasing a bundle that ART will reject.
+    bridge = helpers.with_name("FujiCapture.smali").read_text(encoding="utf-8")
+    if "public" not in bridge.splitlines()[0].split():
+        raise ValueError("FujiCapture must be public for calls from Pixel Camera")
+    callable_methods = set(re.findall(r"(?m)^\.method public static (\S+)$", bridge))
+    references = re.compile(rf"{re.escape(CAPTURE)}->(\S+)")
+    for caller in (mwt, space, planner):
+        inaccessible = set(references.findall(caller.read_text(encoding="utf-8"))) - callable_methods
+        if inaccessible:
+            raise ValueError(f"{caller.name} calls non-public FujiCapture methods: {sorted(inaccessible)}")
+
 
 def compile_looks(decoded, java, d8, android_jar, apktool, javac=None):
     # Keep Java as the editable source of truth while the 11.1 build continues

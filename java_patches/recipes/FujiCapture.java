@@ -2,39 +2,40 @@ package com.google.android.patch.cameralooks;
 
 import android.util.Range;
 
-final class FujiCapture {
+/** Capture controls called by the patched camera classes and Custom Looks. */
+public final class FujiCapture {
     private FujiCapture() {}
 
-    static float exposure(int lookId, int mode) {
+    public static float exposure(int lookId, int mode) {
         FujiRecipe recipe = TomteLutManager.recipeForCapture(lookId, mode);
         return recipe == null ? Float.NaN : recipe.exposure();
     }
 
-    static int fixedIso(int lookId, int mode, Range<Integer> limits) {
+    public static int fixedIso(int lookId, int mode, Range<Integer> limits) {
         FujiRecipe recipe = TomteLutManager.recipeForCapture(lookId, mode);
         int requested = recipe == null ? 0 : recipe.fixedIso();
         return requested == 0 || limits == null ? 0 : limits.clamp(requested);
     }
 
-    static long fixedShutter(int lookId, int mode, Range<Long> limits) {
+    public static long fixedShutter(int lookId, int mode, Range<Long> limits) {
         FujiRecipe recipe = TomteLutManager.recipeForCapture(lookId, mode);
         long requested = recipe == null ? 0 : recipe.fixedShutterNs();
         return requested == 0 || limits == null ? 0 : limits.clamp(requested);
     }
 
-    static boolean srgb(int lookId, int mode) {
+    public static boolean srgb(int lookId, int mode) {
         FujiRecipe recipe = TomteLutManager.recipeForCapture(lookId, mode);
         return recipe != null && recipe.srgb();
     }
 
-    static float frameLimit(int lookId, int mode, float stockLimit) {
+    public static float frameLimit(int lookId, int mode, float stockLimit) {
         FujiRecipe recipe = TomteLutManager.recipeForCapture(lookId, mode);
         float recipeLimit = recipe == null ? 0 : recipe.slowestFrameMs();
         if (recipeLimit <= 0) return stockLimit;
         return stockLimit > 0 ? Math.min(recipeLimit, stockLimit) : recipeLimit;
     }
 
-    static float whiteBalance(int lookId, int mode) {
+    public static float whiteBalance(int lookId, int mode) {
         FujiRecipe recipe = TomteLutManager.recipeForCapture(lookId, mode);
         int kelvin = recipe == null ? 0 : recipe.wbTemperature();
         if (kelvin == 0) return Float.NaN;
