@@ -123,7 +123,7 @@ def patch_recipe_capture(decoded):
     ), f".method public final a(){GCAM}BuildPayloadBurstSpecOptions;")
 
 
-def compile_looks(decoded, java, d8, android_jar, apktool, javac=None):
+def compile_looks(decoded, java, d8, android_jar, apktool, javac=None, extra_sources=()):
     # Keep Java as the editable source of truth while the 11.1 build continues
     # to consume its existing smali. The helper stub never enters the APK.
     if javac is None:
@@ -146,7 +146,7 @@ def compile_looks(decoded, java, d8, android_jar, apktool, javac=None):
         subprocess.run([
             *javac, "-source", "17", "-target", "17", "-classpath", android_jar, "-d", classes, stub,
             sources / "TomteLutActivity.java", sources / "TomteLutManager.java",
-            *sorted((sources / "recipes").glob("*.java")),
+            *sorted((sources / "recipes").glob("*.java")), *extra_sources,
         ], check=True)
         package = classes / HELPER_PACKAGE
         dex = work / "dex"

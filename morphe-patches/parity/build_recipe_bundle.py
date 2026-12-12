@@ -11,6 +11,7 @@ import tempfile
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from port_113_capture_options import patch_capture_options
+from port_113_fairphone import FAIRPHONE_SOURCE, patch_fairphone_5
 from port_113_recipes import compile_looks, patch_recipe_capture
 
 UPSTREAM_SHA256 = "877122bf54ece01dc1d4558f4f522fd2ccd190906d3416a24f196e75d4aafc74"
@@ -38,9 +39,13 @@ def build(args):
         subprocess.run([
             args.java, "-jar", args.apktool, "d", "-r", "--no-assets", "-o", decoded, input_apk,
         ], check=True)
-        compile_looks(decoded, args.java, args.d8, args.android_jar, args.apktool)
+        extra_sources = (FAIRPHONE_SOURCE,) if args.fairphone_5 else ()
+        compile_looks(decoded, args.java, args.d8, args.android_jar, args.apktool,
+                      extra_sources=extra_sources)
         patch_recipe_capture(decoded)
         patch_capture_options(decoded)
+        if args.fairphone_5:
+            patch_fairphone_5(decoded)
 
         for name, source in UPDATED_DEXES.items():
             subprocess.run([
@@ -52,7 +57,10 @@ def build(args):
             for info in original.infolist():
                 if info.filename == MANIFEST:
                     manifest = original.read(info).decode("utf-8")
-                    manifest = re.sub(r"(?m)^Name: .+?\r?$", "Name: Pixel Camera with Fuji Recipes\r", manifest)
+                    name = "Pixel Camera with Fuji Recipes"
+                    if args.fairphone_5:
+                        name += " (Fairphone 5 preview)"
+                    manifest = re.sub(r"(?m)^Name: .+?\r?$", f"Name: {name}\r", manifest)
                     manifest = re.sub(r"(?m)^Version: .+?\r?$", f"Version: {args.version}\r", manifest)
                     manifest = re.sub(r"(?m)^Source: .+?\r?$",
                                       "Source: https://github.com/petebaker17/Pixel-Camera\r", manifest)
@@ -70,6 +78,7 @@ def main():
     for name in ("upstream", "java", "apktool", "d8", "android-jar", "patcher", "output"):
         parser.add_argument("--" + name, required=True, type=lambda value: Path(value).resolve())
     parser.add_argument("--version", default="1.1.6", help="Version recorded in the Morphe bundle")
+    parser.add_argument("--fairphone-5", action="store_true", help="Build the experimental Fairphone 5 bundle")
     args = parser.parse_args()
     if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", args.version):
         parser.error("--version must be in major.minor.patch form")

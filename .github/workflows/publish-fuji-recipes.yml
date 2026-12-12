@@ -2,7 +2,7 @@ name: Publish Fuji recipe bundle
 
 on:
   push:
-    branches: [main]
+    branches: [main, fairphone-5]
   workflow_dispatch:
 
 permissions:
@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   publish:
-    if: github.repository == 'petebaker17/Pixel-Camera' && github.ref == 'refs/heads/main'
+    if: github.repository == 'petebaker17/Pixel-Camera' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/fairphone-5')
     runs-on: ubuntu-latest
     timeout-minutes: 25
 
@@ -49,13 +49,20 @@ jobs:
 
       - name: Build and check the Morphe bundle
         run: |
-          version="1.1.$((6 + GITHUB_RUN_NUMBER))"
-          filename="morphe-patches-pixelcamera-${version}.mpp"
+          build_options=()
+          if [[ "$GITHUB_REF" == 'refs/heads/fairphone-5' ]]; then
+            version=1.1.9
+            filename='pixel-camera-fairphone-5-preview.mpp'
+            build_options+=(--fairphone-5)
+          else
+            version="1.1.$((6 + GITHUB_RUN_NUMBER))"
+            filename="morphe-patches-pixelcamera-${version}.mpp"
+          fi
           python3 morphe-patches/parity/build_recipe_bundle.py \
             --upstream build/release-tools/upstream.mpp --java "$JAVA_HOME/bin/java" \
             --apktool build/release-tools/apktool.jar --patcher build/release-tools/morphe-desktop.jar \
             --d8 "$ANDROID_HOME/build-tools/36.0.0/d8" --android-jar "$ANDROID_HOME/platforms/android-36/android.jar" \
-            --version "$version" --output "build/$filename"
+            --version "$version" --output "build/$filename" "${build_options[@]}"
           java -jar build/release-tools/morphe-desktop.jar list-patches \
             --patches "build/$filename" --with-packages --with-versions --out build/patches-check.txt
           cat build/patches-check.txt
@@ -64,7 +71,18 @@ jobs:
           grep -F '11.3.038.1025013078.20' build/patches-check.txt
           printf 'VERSION=%s\nFILENAME=%s\n' "$version" "$filename" >> "$GITHUB_ENV"
 
+      - name: Publish the Fairphone 5 preview
+        if: github.ref == 'refs/heads/fairphone-5'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="fairphone-5-preview-$GITHUB_RUN_NUMBER"
+          gh release create "$tag" "build/$FILENAME" --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title 'Pixel Camera 11.3 for Fairphone 5 (Preview)' \
+            --notes 'Experimental build for the Fairphone 5. Requires the complete stock Pixel Camera 11.3.038.1025013078.20 APKM. See docs/FAIRPHONE_5.md on the fairphone-5 branch for the test sequence.'
+
       - name: Publish release and Morphe metadata
+        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
