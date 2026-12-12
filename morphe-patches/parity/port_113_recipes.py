@@ -17,6 +17,54 @@ MODE = f"    sget v1, {HELPER}->sCurrentModeOrdinal:I\n"
 REQUEST_KEY = "Landroid/hardware/camera2/CaptureRequest$Key;"
 
 
+def patch_opencl_prewarming(decoded):
+    # The FP4 and FP5 preview uses CPU merge and finish. Their startup task
+    # must also use the stock no-op when the OpenCL cache cannot be warmed.
+    startup = decoded / "smali/jbw.smali"
+    signature = ".method public final synthetic a()Ljava/lang/Object;"
+    flag = "    sget-object v0, Lkqx;->aW:Lkqi;"
+    replace_once(startup, flag, (
+        "    sget-object v0, Landroid/os/Build;->MANUFACTURER:Ljava/lang/String;\n"
+        '    const-string v1, "Fairphone"\n'
+        "    invoke-virtual {v1, v0}, Ljava/lang/String;->equalsIgnoreCase(Ljava/lang/String;)Z\n"
+        "    move-result v1\n"
+        "    if-eqz v1, :stock_opencl_prewarm\n"
+        "    sget-object v0, Landroid/os/Build;->DEVICE:Ljava/lang/String;\n"
+        '    const-string v1, "FP4"\n'
+        "    invoke-virtual {v1, v0}, Ljava/lang/String;->equalsIgnoreCase(Ljava/lang/String;)Z\n"
+        "    move-result v1\n"
+        "    if-nez v1, :skip_opencl_prewarm\n"
+        '    const-string v1, "FP5"\n'
+        "    invoke-virtual {v1, v0}, Ljava/lang/String;->equalsIgnoreCase(Ljava/lang/String;)Z\n"
+        "    move-result v1\n"
+        "    if-nez v1, :skip_opencl_prewarm\n"
+        "    :stock_opencl_prewarm\n" + flag
+    ), signature)
+    noop = "    sget-object v0, Lixl;->k:Lixl;"
+    replace_once(startup, noop, "    :skip_opencl_prewarm\n" + noop, signature)
+
+
+def patch_logical_camera_resolution(decoded):
+    converter = decoded / "smali/aais.smali"
+    signature = ".method private static I(Lvkn;Lvko;Lvpd;Lvkq;)Lvkn;"
+    physical_cameras = "    invoke-interface {p0}, Lvkn;->G()Ljava/util/Set;\n\n    move-result-object p0"
+    replace_once(converter, physical_cameras, (
+        "    invoke-interface {p0}, Lvkn;->k()Lvkq;\n\n"
+        "    move-result-object v3\n\n" + physical_cameras
+    ), signature)
+    active_id = "    :goto_0\n    if-eqz v2, :cond_6"
+    # A reported logical ID gives no information about the physical lens.
+    # Use the stock focal-length lookup, just as for an absent active ID.
+    replace_once(converter, active_id, active_id + (
+        "\n\n    if-eqz v3, :lookup_physical_camera\n"
+        "    iget-object v3, v3, Lvkq;->a:Ljava/lang/String;\n"
+        "    invoke-virtual {v2, v3}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z\n"
+        "    move-result v3\n"
+        "    if-nez v3, :cond_6\n\n"
+        "    :lookup_physical_camera"
+    ), signature)
+
+
 def patch_hybrid_ae_support(decoded):
     hybrid_ae_key = f"Ltrx;->a:{REQUEST_KEY}"
     # HDRnet depends on this vendor tag. Gate the shared flag reads so the
@@ -85,6 +133,8 @@ def patch_manual_white_balance_keys(decoded):
 
 
 def patch_recipe_capture(decoded):
+    patch_opencl_prewarming(decoded)
+    patch_logical_camera_resolution(decoded)
     patch_hybrid_ae_support(decoded)
     patch_manual_white_balance_keys(decoded)
     helpers = decoded / "smali_classes3" / HELPER_PACKAGE / "TomteInitHelper.smali"
