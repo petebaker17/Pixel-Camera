@@ -12,6 +12,7 @@ STABILIZATION = f"L{HELPER_PACKAGE}/FairphoneStabilization;"
 SWEEP = f"L{HELPER_PACKAGE}/FairphoneCameraSweep;"
 CONSENT = f"L{HELPER_PACKAGE}/FairphoneDiagnosticsConsent;"
 HDR_CAPTURE = f"L{HELPER_PACKAGE}/FairphoneHdrCaptureDiagnostics;"
+JPEG_DIAGNOSTICS = f"L{HELPER_PACKAGE}/FairphoneJpegDiagnostics;"
 PHOTO_ZOOM = f"L{HELPER_PACKAGE}/PhotoZoom;"
 CAMERA_REQUEST_KEY = "Landroid/hardware/camera2/CaptureRequest$Key;"
 GCAM_INIT_PARAMS = "Lcom/google/googlex/gcam/InitParams;"
@@ -114,6 +115,7 @@ def patch_fairphone(decoded, preview_version):
     guard_android_framework_calls(secondary)
     diagnose_native_camera_creation(primary / "mvu.smali")
     patch_hdr_capture_diagnostics(decoded)
+    patch_hdr_jpeg_handoff(decoded)
     patch_phase_detection_streams(primary)
     patch_mode_switch_animation(secondary)
     patch_photo_lens_switch(primary)
@@ -121,6 +123,104 @@ def patch_fairphone(decoded, preview_version):
     patch_stabilization(primary)
     patch_camera_sweep(primary)
     patch_diagnostics_entry(decoded)
+
+
+def patch_hdr_jpeg_handoff(decoded):
+    tertiary = decoded / "smali_classes3"
+    gcam = "Lcom/google/googlex/gcam/"
+    rgb = gcam + "InterleavedReadViewU8;"
+    write_view = gcam + "InterleavedWriteViewU8;"
+    options = gcam + "JpgEncodeOptions;"
+    locked = gcam + "LockedHardwareBuffer;"
+    metadata = gcam + "ShotMetadata;"
+    resample = gcam + "imageproc/Resample;"
+    jpg_helper = gcam + "imageio/JpgHelper;"
+    copy_args = f"{rgb}Laaeb;{write_view}"
+    copy = tertiary / "com/google/googlex/gcam/imageproc/Resample.smali"
+    copy_method = f".method public static b({copy_args})V"
+
+    # Keep the original void wrapper for its regular callers and make the
+    # native copy status available to the Look pipeline.
+    native_copy = (
+        "    invoke-static {v0, v1, p0, v4, v5}, "
+        f"{resample}->rotateInterleavedU8Impl(JIJ)Z\n\n"
+        "    return-void"
+    )
+    replace_once(copy, native_copy, native_copy.replace(
+        "    return-void", "    move-result p0\n    return p0",
+    ), copy_method)
+    replace_once(copy, copy_method, (
+        copy_method + "\n    .locals 0\n\n"
+        f"    invoke-static {{p0, p1, p2}}, {resample}->patchRotateRgb({copy_args})Z\n"
+        "    return-void\n.end method\n\n"
+        f".method public static patchRotateRgb({copy_args})Z"
+    ), copy_method)
+
+    helper = tertiary / HELPER_PACKAGE / "TomteInitHelper.smali"
+    encode_method = f".method public static encodeCaptureRgbJpeg({rgb}{write_view}{locked}{options}Laaeb;{metadata})Lymt;"
+    replace_once(helper, f"    invoke-static {{p0, v4, v2}}, {resample}->b({copy_args})V", (
+        f"    invoke-static {{p0, v4, v2}}, {resample}->patchRotateRgb({copy_args})Z\n"
+        "    move-result v4\n"
+        "    if-nez v4, :look_rgb_copy_ready\n"
+        f"    invoke-static {{}}, {JPEG_DIAGNOSTICS}->copyFailed()V\n"
+        "    goto :discard_look_rgb_copy\n\n"
+        "    :look_rgb_copy_ready"
+    ), encode_method)
+    replace_once(helper, "    :catch_0\n    move-exception v0\n\n    if-eqz v3, :cond_2", (
+        "    :catch_0\n    move-exception v0\n\n"
+        "    :discard_look_rgb_copy\n    if-eqz v3, :cond_2"
+    ), encode_method)
+    replace_once(helper, "    if-eqz v4, :cond_5\n\n    return-object v0", (
+        "    if-eqz v4, :cond_5\n\n"
+        f"    invoke-static {{v0, p0, p3, p4}}, {HELPER}->patchRecoverBlackLookJpeg(Lymt;{rgb}{options}Laaeb;)Lymt;\n"
+        "    move-result-object v0\n"
+        "    return-object v0"
+    ), encode_method)
+    with helper.open("a", encoding="utf-8") as out:
+        out.write(f"""
+.method private static patchRecoverBlackLookJpeg(Lymt;{rgb}{options}Laaeb;)Lymt;
+    .locals 2
+
+    invoke-virtual {{p0}}, Lymt;->c()Ljava/lang/Object;
+    move-result-object v0
+    check-cast v0, [B
+    invoke-static {{v0}}, {JPEG_DIAGNOSTICS}->isBlackLookCopy([B)Z
+    move-result v0
+    if-eqz v0, :use_look
+
+    :try_start_original
+    invoke-static {{p1, p2, p3}}, {jpg_helper}->a({rgb}{options}Laaeb;)Lymt;
+    move-result-object v0
+    invoke-virtual {{v0}}, Lymt;->h()Z
+    move-result v1
+    if-eqz v1, :use_look
+    invoke-virtual {{v0}}, Lymt;->c()Ljava/lang/Object;
+    move-result-object v1
+    check-cast v1, [B
+    invoke-static {{v1}}, {JPEG_DIAGNOSTICS}->hasVisibleOriginal([B)Z
+    move-result v1
+    if-eqz v1, :use_look
+    return-object v0
+    :try_end_original
+    .catch Ljava/lang/RuntimeException; {{:try_start_original .. :try_end_original}} :original_failed
+
+    :original_failed
+    move-exception v0
+    :use_look
+    return-object p0
+.end method
+""")
+
+    replace_once(decoded / "smali/mxu.smali", "    return-object v0\n\n    :cond_2", (
+        f"    invoke-static {{v0}}, {JPEG_DIAGNOSTICS}->observe([B)V\n\n"
+        "    return-object v0\n\n    :cond_2"
+    ), f".method public final b(Lmxt;{metadata}{gcam}JpgEncoderMetadata;FFFI)[B")
+    encoded_bytes = "    check-cast v0, [B\n\n    invoke-virtual {v15, v0, v5},"
+    replace_once(decoded / "smali_classes2/mzx.smali", encoded_bytes, (
+        "    check-cast v0, [B\n\n"
+        f"    invoke-static {{v0}}, {JPEG_DIAGNOSTICS}->observe([B)V\n\n"
+        "    invoke-virtual {v15, v0, v5},"
+    ), ".method public final run()V")
 
 
 def patch_phase_detection_streams(primary):
