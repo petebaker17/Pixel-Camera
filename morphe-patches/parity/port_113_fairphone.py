@@ -293,6 +293,22 @@ def patch_preview_look_diagnostics(decoded):
         grade + "\n\n    move-result-object v2\n"
         f"    invoke-static {{v0, p0, v2}}, {JPEG_DIAGNOSTICS}->previewLook(I{buffer}{buffer})V"
     ), f".method public static gradePreview({buffer}IJ){buffer}")
+    flinger = decoded / "smali_classes2/com/google/android/apps/camera/preview/bufferflinger/SurfaceControlBufferFlinger.smali"
+    close_preview = f"    invoke-static {{v4, v1}}, {HELPER}->closeGradedPreview({buffer}{buffer})V"
+    replace_once(flinger, close_preview, (
+        f"    invoke-static {{v1, v4, v0}}, {HELPER}->patchPreviewPresented({buffer}{buffer}Z)V\n"
+        + close_preview
+    ))
+    with helper.open("a", encoding="utf-8") as out:
+        out.write(f"""
+.method public static patchPreviewPresented({buffer}{buffer}Z)V
+    .locals 1
+
+    sget v0, {HELPER}->sSelectedLookId:I
+    invoke-static {{v0, p0, p1, p2}}, {JPEG_DIAGNOSTICS}->previewPresented(I{buffer}{buffer}Z)V
+    return-void
+.end method
+""")
 
 
 def patch_phase_detection_streams(primary):
@@ -377,6 +393,75 @@ def patch_hdr_capture_diagnostics(decoded):
     primary = decoded / "smali"
     secondary = decoded / "smali_classes2"
     tertiary = decoded / "smali_classes3"
+    payload = primary / "mwt.smali"
+    raw_input = "    move-object/from16 v8, p11\n\n    iget-object v9, v1, Lmwt;->e:Lvbr;"
+    replace_once(payload, raw_input, (
+        "    move-object/from16 v8, p11\n\n"
+        "    invoke-static {v2, v3, v4, v0, v5}, Lmwt;->patchTraceRawFrame(Lmzd;Lvkq;ILvpi;Lvpd;)V\n\n"
+        "    iget-object v9, v1, Lmwt;->e:Lvbr;"
+    ), ".method public final q(Lmzd;Lvkq;ILvpd;Laado;Lvpi;Lvpi;Lvpi;Lvpi;Lymt;Lvpd;)V")
+    with payload.open("a", encoding="utf-8") as out:
+        out.write(f"""
+.method private static patchTraceRawFrame(Lmzd;Lvkq;ILvpi;Lvpd;)V
+    .locals 11
+
+    invoke-static {{p2}}, {HDR_CAPTURE}->traceRawFrame(I)Z
+    move-result v0
+    if-eqz v0, :done
+    invoke-virtual {{p0}}, Lmzd;->a()I
+    move-result v0
+    move v1, p2
+    iget-object v2, p1, Lvkq;->a:Ljava/lang/String;
+    if-eqz p3, :missing
+
+    :try_start_diagnostics
+    invoke-interface {{p3}}, Lvpi;->a()I
+    move-result v3
+    invoke-interface {{p3}}, Lvpi;->c()I
+    move-result v4
+    invoke-interface {{p3}}, Lvpi;->b()I
+    move-result v5
+    invoke-interface {{p3}}, Lvpi;->i()Ljava/util/List;
+    move-result-object v10
+    invoke-interface {{v10}}, Ljava/util/List;->isEmpty()Z
+    move-result v6
+    if-nez v6, :missing
+    const/4 v6, 0x0
+    invoke-interface {{v10, v6}}, Ljava/util/List;->get(I)Ljava/lang/Object;
+    move-result-object v10
+    check-cast v10, Laad;
+    invoke-interface {{v10}}, Laad;->b()I
+    move-result v6
+    invoke-interface {{v10}}, Laad;->a()I
+    move-result v7
+    invoke-interface {{v10}}, Laad;->c()Ljava/nio/ByteBuffer;
+    move-result-object v8
+    const/4 v9, 0x0
+    if-eqz p4, :record_sample
+    invoke-interface {{p4}}, Lvpd;->l()Lhos;
+    move-result-object v10
+    if-eqz v10, :record_sample
+    iget-object v10, v10, Lhos;->a:Ljava/lang/Object;
+    instance-of p4, v10, Landroid/hardware/camera2/CaptureResult;
+    if-eqz p4, :record_sample
+    check-cast v10, Landroid/hardware/camera2/CaptureResult;
+    move-object v9, v10
+
+    :record_sample
+    invoke-static/range {{v0 .. v9}}, {HDR_CAPTURE}->rawFrame(IILjava/lang/String;IIIIILjava/nio/ByteBuffer;Landroid/hardware/camera2/CaptureResult;)V
+    :try_end_diagnostics
+    .catch Ljava/lang/RuntimeException; {{:try_start_diagnostics .. :try_end_diagnostics}} :error
+    goto :done
+
+    :error
+    move-exception v10
+    :missing
+    invoke-static {{v0, v1, v2}}, {HDR_CAPTURE}->rawFrameUnavailable(IILjava/lang/String;)V
+    :done
+    return-void
+.end method
+""")
+
     end_payload = (
         "    invoke-static/range {v0 .. v12}, Lcom/google/googlex/gcam/GcamModuleJNI;"
         "->Gcam_EndPayloadFrames(JLcom/google/googlex/gcam/Gcam;I"
@@ -384,7 +469,7 @@ def patch_hdr_capture_diagnostics(decoded):
         "JLcom/google/googlex/gcam/CacheParams;)Z\n\n"
         "    move-result p1"
     )
-    replace_once(primary / "mwt.smali", end_payload, (
+    replace_once(payload, end_payload, (
         f"    invoke-static {{v3}}, {HDR_CAPTURE}->submitPayload(I)V\n\n"
         + end_payload + "\n\n"
         f"    invoke-static {{v3, p1}}, {HDR_CAPTURE}->payloadResult(IZ)V"
@@ -393,11 +478,21 @@ def patch_hdr_capture_diagnostics(decoded):
     # mzb is shared with postview. Only the branch registered as
     # nativeSetFinalImageCallback reaches this label.
     final_image = "    :cond_6\n    iget-object p0, p0, Lmzb;->a:Lmzd;"
-    replace_once(secondary / "mzb.smali", final_image, (
+    callback = secondary / "mzb.smali"
+    final_signature = ".method public final a(IJLcom/google/googlex/gcam/ShotMetadata;Laaeo;)V"
+    replace_once(callback, final_image, (
         "    :cond_6\n"
         f"    invoke-static {{p1}}, {HDR_CAPTURE}->finalImage(I)V\n\n"
+        f"    invoke-static {{p1, p5}}, {HDR_CAPTURE}->finalImageFormat(ILjava/lang/Object;)V\n\n"
         "    iget-object p0, p0, Lmzb;->a:Lmzd;"
-    ), ".method public final a(IJLcom/google/googlex/gcam/ShotMetadata;Laaeo;)V")
+    ), final_signature)
+    image = "Lcom/google/googlex/gcam/InterleavedImageU8;"
+    merged = f"    iget-object p2, p2, Laafq;->a:{image}"
+    replace_once(callback, merged, merged + (
+        "\n\n    invoke-virtual {p0}, Lmzd;->a()I\n"
+        "    move-result v0\n"
+        f"    invoke-static {{v0, p2}}, {HELPER}->patchProbeMergedRgb(I{image})V"
+    ), final_signature)
 
     # Read Google's own merge-failure flag after it parses the shot log.
     merge_status = "    iget-boolean v5, v5, Laajx;->d:Z"
@@ -612,31 +707,70 @@ def patch_video_configuration(decoded):
     invoke-static {{}}, {FAIRPHONE}->isSupportedDevice()Z
     move-result v5
     if-eqz v5, :check_video_profile
-    invoke-virtual {{v3}}, Luws;->h()Z
-    move-result v5
-    if-nez v5, :check_video_profile
-    sget-object v5, Luws;->g:Luws;
-    invoke-virtual {{v2, v5, v4}}, Lljy;->o(Luws;Luwu;)Z
-    move-result v6
-    if-nez v6, :use_high_speed
-    iget-object v6, v2, Lljy;->a:Ljava/lang/Object;
-    invoke-interface {{v6, v5}}, Ljava/util/Map;->get(Ljava/lang/Object;)Ljava/lang/Object;
-    move-result-object v6
-    check-cast v6, Ljava/util/List;
-    if-eqz v6, :check_video_profile
-    invoke-interface {{v6}}, Ljava/util/List;->isEmpty()Z
-    move-result v5
-    if-nez v5, :check_video_profile
-    const/4 v5, 0x0
-    invoke-interface {{v6, v5}}, Ljava/util/List;->get(I)Ljava/lang/Object;
-    move-result-object v4
+    invoke-static {{v2, v3, v4}}, Ljek;->patchSlowMotionProfile(Lljy;Luws;Luwu;)[Ljava/lang/Object;
+    move-result-object v5
+    if-eqz v5, :check_video_profile
+    const/4 v6, 0x0
+    aget-object v3, v5, v6
+    check-cast v3, Luws;
+    const/4 v6, 0x1
+    aget-object v4, v5, v6
     check-cast v4, Luwu;
-
-    :use_high_speed
-    sget-object v3, Luws;->g:Luws;
 
     :check_video_profile
     invoke-virtual {{v2, v3, v4}}, Lljy;->o(Luws;Luwu;)Z""")
+    replace_once(video, "    :goto_f\n    iget-object v5, v0, Ljen;->d:Luvs;", f"""    :goto_f
+    sget-object v5, Ltfc;->f:Ltfc;
+    if-ne v1, v5, :slow_motion_profile_ready
+    invoke-static {{}}, {FAIRPHONE}->isSupportedDevice()Z
+    move-result v5
+    if-eqz v5, :slow_motion_profile_ready
+    invoke-virtual {{v3}}, Luwu;->b()Landroid/util/Size;
+    move-result-object v5
+    invoke-static {{v4, v5}}, Ljek;->patchLogSlowMotionProfile(Luws;Landroid/util/Size;)V
+
+    :slow_motion_profile_ready
+    iget-object v5, v0, Ljen;->d:Luvs;""")
+    with video.open("a", encoding="utf-8") as out:
+        out.write(f"""
+.method private static patchSlowMotionProfile(Lljy;Luws;Luwu;)[Ljava/lang/Object;
+    .locals 3
+
+    iget-object v0, p0, Lljy;->a:Ljava/lang/Object;
+    check-cast v0, Ljava/util/Map;
+    invoke-virtual {{p1}}, Luws;->h()Z
+    move-result v1
+    if-eqz v1, :fastest_rate
+
+    # Respect a working 4x/8x choice, including when it needs a different size.
+    filled-new-array {{p1}}, [Ljava/lang/Object;
+    move-result-object v1
+    invoke-static {{v0, p2, v1}}, {COMPATIBILITY}->selectSlowMotionProfile(Ljava/util/Map;Ljava/lang/Object;[Ljava/lang/Object;)[Ljava/lang/Object;
+    move-result-object v1
+    if-nez v1, :selected
+
+    :fastest_rate
+    sget-object v1, Luws;->h:Luws;
+    sget-object v2, Luws;->g:Luws;
+    sget-object p0, Luws;->f:Luws;
+    filled-new-array {{v1, v2, p0}}, [Ljava/lang/Object;
+    move-result-object v1
+    invoke-static {{v0, p2, v1}}, {COMPATIBILITY}->selectSlowMotionProfile(Ljava/util/Map;Ljava/lang/Object;[Ljava/lang/Object;)[Ljava/lang/Object;
+    move-result-object v1
+
+    :selected
+    return-object v1
+.end method
+
+.method private static patchLogSlowMotionProfile(Luws;Landroid/util/Size;)V
+    .locals 2
+
+    iget v0, p0, Luws;->k:I
+    iget v1, p0, Luws;->l:I
+    invoke-static {{v0, v1, p1}}, {COMPATIBILITY}->logSlowMotionProfile(IILjava/lang/Object;)V
+    return-void
+.end method
+""")
 
 
 def patch_burst_exposure(primary):

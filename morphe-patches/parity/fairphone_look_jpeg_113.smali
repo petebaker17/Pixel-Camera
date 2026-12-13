@@ -145,6 +145,37 @@
     return-object v10
 .end method
 
+.method public static patchProbeMergedRgb(I@IMAGE@)V
+    .locals 4
+
+    if-eqz p1, :done
+    invoke-static {p0}, @DIAGNOSTICS@->startMergedTrace(I)I
+    move-result v0
+    if-eqz v0, :done
+    const/4 v1, 0x0
+    const-string v2, "merged-rgb"
+
+    :try_start_merge_probe
+    invoke-virtual {p1}, @IMAGE@->f()@RGB@
+    move-result-object v1
+    sget-object v3, Laaeb;->b:Laaeb;
+    invoke-static {v0, v2, v1, v3}, @HELPER@->patchProbeLookRgb(ILjava/lang/String;@RGB@Laaeb;)V
+    :try_end_merge_probe
+    .catch Ljava/lang/RuntimeException; {:try_start_merge_probe .. :try_end_merge_probe} :merge_probe_exception
+    .catch Ljava/lang/OutOfMemoryError; {:try_start_merge_probe .. :try_end_merge_probe} :merge_probe_exception
+    goto :close_read_view
+
+    :merge_probe_exception
+    move-exception v3
+    invoke-static {v0, v2, v3}, @DIAGNOSTICS@->rgbError(ILjava/lang/String;Ljava/lang/Throwable;)V
+
+    :close_read_view
+    if-eqz v1, :done
+    invoke-virtual {v1}, @RGB@->h()V
+    :done
+    return-void
+.end method
+
 .method public static patchProbeBeforeRotation(@RGB@@METADATA@)V
     .locals 3
 

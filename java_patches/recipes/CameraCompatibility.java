@@ -16,6 +16,8 @@ import android.util.SizeF;
 import android.window.BackEvent;
 
 import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
 import java.util.NavigableSet;
 import java.util.Set;
 import java.util.StringJoiner;
@@ -35,6 +37,7 @@ public final class CameraCompatibility {
     private static final Set<String> LOGGED_RAW_CONFIGS = ConcurrentHashMap.newKeySet();
     private static final Set<String> LOGGED_ZOOM_CAMERAS = ConcurrentHashMap.newKeySet();
     private static final Set<String> LOGGED_CONFIGURATIONS = ConcurrentHashMap.newKeySet();
+    private static final Set<String> LOGGED_SLOW_MOTION = ConcurrentHashMap.newKeySet();
     private static volatile CameraManager manager;
     private static volatile boolean hasPixelEisRegion;
     private static volatile String knownPublicIds = "";
@@ -242,6 +245,23 @@ public final class CameraCompatibility {
 
     public static boolean recomputeBurstExposure(boolean stock, CaptureRequest.Key<?> hybridAe) {
         return stock || (FAIRPHONE_4 && hybridAe == null);
+    }
+
+    public static Object[] selectSlowMotionProfile(Map<?, ?> supported, Object requestedSize, Object[] rates) {
+        for (Object rate : rates) {
+            if (supported.get(rate) instanceof List<?> sizes && !sizes.isEmpty()) {
+                return new Object[]{rate, sizes.contains(requestedSize) ? requestedSize : sizes.get(0)};
+            }
+        }
+        return null;
+    }
+
+    public static void logSlowMotionProfile(int captureFps, int playbackFps, Object size) {
+        String profile = "capture=" + captureFps + " fps playback=" + playbackFps + " fps size=" + size;
+        if (LOGGED_SLOW_MOTION.add(profile)) {
+            if (captureFps > playbackFps) Log.i(TAG, "Slow Motion profile " + profile);
+            else Log.w(TAG, "Slow Motion has no usable high-frame-rate profile: " + profile);
+        }
     }
 
     public static CaptureResult.Key<?> sensorTemperatureKey(String id, CaptureResult.Key<?> key) {

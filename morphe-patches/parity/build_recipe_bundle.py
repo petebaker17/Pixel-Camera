@@ -139,6 +139,7 @@ def build(args):
                                 "mxu", "mzx", "com/google/googlex/gcam/imageproc/Resample",
                                 "com/google/android/patch/cameralooks/TomteInitHelper",
                                 "com/google/android/apps/camera/app/CameraApp",
+                                "com/google/android/apps/camera/preview/bufferflinger/SurfaceControlBufferFlinger",
                                 "com/google/android/apps/camera/ui/modeswitcher/ModeSwitcher",
                                 "com/google/android/patch/cameralooks/TomteCameraSettings",
                                 "com/google/android/apps/camera/keepalive/KeepAliveBroadcastReceiver"]

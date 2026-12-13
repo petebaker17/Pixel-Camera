@@ -18,6 +18,7 @@ public final class FairphoneJpegDiagnostics {
     private static final int MAX_RGB_TRACES = 6;
     private static final Set<String> TRACED_LOOKS = new HashSet<>();
     private static final Set<String> PREVIEW_OUTCOMES = ConcurrentHashMap.newKeySet();
+    private static final Set<Integer> TRACED_MERGES = new HashSet<>();
 
     private FairphoneJpegDiagnostics() {}
 
@@ -26,7 +27,7 @@ public final class FairphoneJpegDiagnostics {
         int look = (int) settings[0];
         if (!TRACED_LOOKS.add(route + ":" + look)) return 0;
         int trace = TRACED_LOOKS.size();
-        Log.i(TAG, "Look JPEG trace " + trace + " route=" + route + " lookId=" + look
+        FairphoneHdrCaptureDiagnostics.detail("Look JPEG trace " + trace + " route=" + route + " lookId=" + look
                 + " sharpness=" + settings[8] + " grain=" + settings[9] + " denoise=" + (int) settings[15]);
         return trace;
     }
@@ -39,13 +40,21 @@ public final class FairphoneJpegDiagnostics {
             case UNREADABLE -> "unreadable";
             default -> "dim";
         };
-        Log.i(TAG, "Look JPEG trace " + trace + " stage=" + stage + " result=" + result
-                + " bytes=" + (jpeg == null ? 0 : jpeg.length));
+        String detail = " stage=" + stage + " result=" + result + " bytes=" + (jpeg == null ? 0 : jpeg.length);
+        if (trace < 0) FairphoneHdrCaptureDiagnostics.detail("HDR+ shot=" + (-1 - trace) + detail);
+        else FairphoneHdrCaptureDiagnostics.detail("Look JPEG trace " + trace + detail);
     }
 
     public static void rgbError(int trace, String stage, Throwable error) {
-        if (trace != 0) Log.w(TAG, "Look JPEG trace " + trace + " stage=" + stage
-                + " error=" + error.getClass().getSimpleName());
+        String detail = " stage=" + stage + " error=" + error.getClass().getSimpleName();
+        if (trace < 0) FairphoneHdrCaptureDiagnostics.detail("HDR+ shot=" + (-1 - trace) + detail);
+        else if (trace > 0) FairphoneHdrCaptureDiagnostics.detail("Look JPEG trace " + trace + detail);
+    }
+
+    public static synchronized int startMergedTrace(int shot) {
+        if (shot < 0 || !FairphoneDiagnosticsConsent.enabled() || TRACED_MERGES.size() >= MAX_RGB_TRACES
+                || !TRACED_MERGES.add(shot)) return 0;
+        return -1 - shot;
     }
 
     public static boolean isBlackLookCopy(byte[] jpeg) {
@@ -77,7 +86,16 @@ public final class FairphoneJpegDiagnostics {
         if (look < 100 || !FairphoneDiagnosticsConsent.enabled()) return;
         String output = result == null ? "retry" : result == source ? "source" : "graded-buffer";
         if (PREVIEW_OUTCOMES.add(look + ":" + output)) {
-            Log.i(TAG, "Preview Look " + look + " output=" + output);
+            FairphoneHdrCaptureDiagnostics.detail("Preview Look " + look + " output=" + output);
+        }
+    }
+
+    public static void previewPresented(int look, HardwareBuffer source, HardwareBuffer displayed, boolean accepted) {
+        if (look < 100 || !FairphoneDiagnosticsConsent.enabled()) return;
+        String buffer = source == displayed ? "source" : "graded";
+        String outcome = " submitted=" + buffer + " surfaceAccepted=" + accepted;
+        if (PREVIEW_OUTCOMES.add(look + outcome)) {
+            FairphoneHdrCaptureDiagnostics.detail("Preview Look " + look + outcome);
         }
     }
 

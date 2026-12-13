@@ -1,14 +1,18 @@
 package com.google.android.patch.cameralooks;
 
 import android.content.Context;
+import android.graphics.ImageFormat;
+import android.hardware.camera2.CaptureResult;
 import android.util.AtomicFile;
 import android.util.Log;
 
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
+import java.util.Arrays;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
 
@@ -16,7 +20,7 @@ public final class FairphoneHdrCaptureDiagnostics {
     private static final String TAG = "PixelCameraFairphone";
     private static final String REPORT = "fairphone-hdr-capture";
     private static final String CHECKPOINT_PREFIX = "fph1 ";
-    private static final int MAX_EVENTS = 24;
+    private static final int MAX_EVENTS = 64;
     private static final ArrayDeque<String> events = new ArrayDeque<>();
     private static final Executor writer = Executors.newSingleThreadExecutor(
             task -> new Thread(task, "FairphoneHdrReport"));
@@ -59,6 +63,82 @@ public final class FairphoneHdrCaptureDiagnostics {
         record(shotId, Stage.FINAL_IMAGE);
     }
 
+    public static boolean traceRawFrame(int frame) {
+        return FairphoneDiagnosticsConsent.enabled()
+                && frame >= 0 && (frame < 8 || (frame <= 32 && frame % 8 == 0));
+    }
+
+    public static void rawFrame(int shot, int frame, String camera, int format, int width, int height,
+                                int rowStride, int pixelStride, ByteBuffer plane, CaptureResult metadata) {
+        String prefix = "HDR+ shot=" + shot + " frame=" + frame + " camera=" + camera + " RAW";
+        if (plane == null) {
+            detail(prefix + " plane unavailable");
+            return;
+        }
+        try {
+            String description = prefix + " format=" + format + " size=" + width + "x" + height
+                    + " rowStride=" + rowStride + " pixelStride=" + pixelStride + " bytes=" + plane.remaining()
+                    + " " + sampleRaw(format, width, height, rowStride, pixelStride, plane);
+            if (metadata != null) {
+                description += " exposureNs=" + metadata.get(CaptureResult.SENSOR_EXPOSURE_TIME)
+                        + " iso=" + metadata.get(CaptureResult.SENSOR_SENSITIVITY)
+                        + " blackLevel=" + Arrays.toString(metadata.get(CaptureResult.SENSOR_DYNAMIC_BLACK_LEVEL))
+                        + " whiteLevel=" + metadata.get(CaptureResult.SENSOR_DYNAMIC_WHITE_LEVEL);
+            }
+            detail(description);
+        } catch (RuntimeException exception) {
+            detail(prefix + " sample error=" + exception.getClass().getSimpleName());
+        }
+    }
+
+    static String sampleRaw(int format, int width, int height, int rowStride, int pixelStride, ByteBuffer plane) {
+        boolean packed = format == ImageFormat.RAW10;
+        if ((!packed && (format != ImageFormat.RAW_SENSOR || pixelStride < 2))
+                || width <= 0 || height <= 0 || rowStride <= 0
+                || (packed && width % 4 != 0)) return "samples=unsupported-layout";
+        long rowBytes = packed ? (long) width / 4 * 5 : (long) (width - 1) * pixelStride + 2;
+        if (rowStride < rowBytes || (long) (height - 1) * rowStride + rowBytes > plane.remaining()) {
+            return "samples=short-plane";
+        }
+        int minimum = Integer.MAX_VALUE;
+        int maximum = 0;
+        int total = 0;
+        int count = 0;
+        for (int y = 0; y < 16; y++) {
+            int sourceRow = (int) ((long) y * height / 16);
+            sourceRow = Math.min(height - 1, (sourceRow & ~1) + (y & 1));
+            int row = plane.position() + sourceRow * rowStride;
+            for (int x = 0; x < 16; x++) {
+                int column = (int) ((long) x * width / 16);
+                // Alternate positions within the Bayer pattern across the grid.
+                column = Math.min(width - 1, (column & ~1) + (x & 1));
+                int sample;
+                if (packed) {
+                    int group = row + column / 4 * 5;
+                    int index = column % 4;
+                    sample = ((plane.get(group + index) & 255) << 2)
+                            | ((plane.get(group + 4) >>> (index * 2)) & 3);
+                } else {
+                    int index = row + column * pixelStride;
+                    sample = (plane.get(index) & 255) | ((plane.get(index + 1) & 255) << 8);
+                }
+                minimum = Math.min(minimum, sample);
+                maximum = Math.max(maximum, sample);
+                total += sample;
+                count++;
+            }
+        }
+        return "samples=" + count + " min=" + minimum + " mean=" + total / count + " max=" + maximum;
+    }
+
+    public static void rawFrameUnavailable(int shot, int frame, String camera) {
+        detail("HDR+ shot=" + shot + " frame=" + frame + " camera=" + camera + " RAW unavailable");
+    }
+
+    public static void finalImageFormat(int shot, Object format) {
+        if (FairphoneDiagnosticsConsent.enabled()) detail("HDR+ shot=" + shot + " finalFormat=" + format);
+    }
+
     public static void shotLog(int shotId, boolean mergeFailed) {
         record(shotId, mergeFailed ? Stage.MERGE_FAILED : Stage.SHOT_LOG);
     }
@@ -77,7 +157,11 @@ public final class FairphoneHdrCaptureDiagnostics {
         // Android retains this small checkpoint with native exits, even if
         // the process dies before the report writer completes.
         FairphoneCompatibility.recordProcessCheckpoint(CHECKPOINT_PREFIX + shotId + " " + stage.name());
-        String event = describe(shotId, stage);
+        detail(describe(shotId, stage));
+    }
+
+    static synchronized void detail(String event) {
+        if (report == null || !FairphoneDiagnosticsConsent.enabled()) return;
         Log.i(TAG, event);
         if (events.size() == MAX_EVENTS) events.removeFirst();
         events.addLast(event);
