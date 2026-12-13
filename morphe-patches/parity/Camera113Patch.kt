@@ -35,23 +35,43 @@ private fun digest(file: File): String {
     return sha.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
 }
 
-private fun allowMissingAionAtStartup(library: File) {
+private fun patchFairphoneStartupLibrary(library: File) {
     // 11.3 arm64, build ID 161e6b0761662560805cd94e575570a4.
-    // Gcam_Create initializes its AionContext with w1=required and x2=null.
-    // Select the constructor's optional path. Its validity flag still reflects
-    // whether the platform provider loaded, and its destructor respects that flag.
     val expectedHash = "58629f5dbb2af0073f5257f75723c9d8e06c4907d4abb22ea03dad26e2b055f3"
     if (library.length() != 201399872L || digest(library) != expectedHash) {
         throw PatchException("Unexpected $startupLibrary. Select the complete stock Camera 11.3 APKM.")
     }
-    val requiredArgumentOffset = 0x32a4f0cL
+    // Keep the instruction edit type local to the patch function so the bundle
+    // includes it with the generated Camera113PatchKt companion classes.
+    data class Arm64InstructionEdit(val offset: Long, val original: Int, val replacement: Int)
+
+    // Instruction words are in file byte order for RandomAccessFile.
+    val edits = listOf(
+        // Gcam_Create still attempts AION initialization in the constructor's optional mode.
+        Arm64InstructionEdit(0x32a4f0c, 0x21008052, 0x01008052),
+
+        // MergeShot has already merged the RAW frames when it builds its logged MakerNote thumbnail.
+        // x8 holds the source view's CPU address at 0x32dafb4. If it is null, take the
+        // existing no-thumbnail path to 0x32db110, before any thumbnail allocation.
+        // Reorder the original loads and reuse the output address already held in callee-saved
+        // x22. The valid-buffer path reaches the original call with the same arguments.
+        Arm64InstructionEdit(0x32dafb4, 0x600741ad, 0xe80a00b4.toInt()), // cbz x8, 0x32db110
+        Arm64InstructionEdit(0x32dafc4, 0x482b40f9, 0x600741ad), // ldp q0, q1, [x27, #0x20]
+        Arm64InstructionEdit(0x32dafd4, 0x012142b9, 0x482b40f9), // ldr x8, [x26, #0x50]
+        Arm64InstructionEdit(0x32dafd8, 0xe8174091.toInt(), 0x012142b9), // ldr w1, [x8, #0x220]
+        Arm64InstructionEdit(0x32dafe0, 0x08011191, 0xe80316aa.toInt()), // mov x8, x22
+    )
     RandomAccessFile(library, "rw").use { binary ->
-        binary.seek(requiredArgumentOffset)
-        if (binary.readInt() != 0x21008052) {
-            throw PatchException("Unexpected AION startup instruction in $startupLibrary.")
+        for (edit in edits) {
+            binary.seek(edit.offset)
+            if (binary.readInt() != edit.original) {
+                throw PatchException("Unexpected instruction at 0x${edit.offset.toString(16)} in $startupLibrary.")
+            }
         }
-        binary.seek(requiredArgumentOffset)
-        binary.writeInt(0x01008052) // AArch64 mov w1, #0, written in file byte order.
+        for (edit in edits) {
+            binary.seek(edit.offset)
+            binary.writeInt(edit.replacement)
+        }
     }
 }
 
@@ -121,7 +141,7 @@ val pixelCamera113Patch = rawResourcePatch(
             if (digest(file) != sha) throw PatchException("Unexpected $name. Select the supported Pixel Camera 11.3 APKM.")
             name to file
         }
-        if (hasOptionalAion()) allowMissingAionAtStartup(get(startupLibrary))
+        if (hasOptionalAion()) patchFairphoneStartupLibrary(get(startupLibrary))
         val workspace = get("AndroidManifest.xml").parentFile
         val apkRoot = get("pinlist.meta").parentFile
         unpackResourcesZip(apkRoot)

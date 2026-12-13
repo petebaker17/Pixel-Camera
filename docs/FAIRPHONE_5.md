@@ -58,6 +58,10 @@ The startup traces and four longer device logs cover older preview builds throug
 | Google services, models and optional features | The logs show Mars allowlist, Google certificate and C2PA enrollment failures, unavailable Wearable API and missing Camera Hub intents. These affect their own integrations. Some models already use Google's CPU TensorFlow Lite delegate. The Tensor delegate and Pixel-calibrated vendor paths still require the matching hardware or service. |
 | Remaining vendor and UI diagnostics | Missing EEPROM white-balance calibration and incomplete HAL face metadata affect the inputs available to Google processing. The app uses the sensor metadata the HAL does return. Flash choices remain subject to camera capabilities. Layout, thermal listener, MIME inventory and log tag warnings continued alongside camera startup. Preview cancellation, dead handler callbacks and PixelCopy without a source appeared during failed starts or teardown. |
 
+## MakerNote thumbnail crash
+
+On the FP4 running Android 15, the crash trace reaches the HDR+ post-merge thumbnail code in `libgcastartup.so` at `0x6e802e0`. This code samples the merged RAW image to build a diagnostic MakerNote thumbnail. Preview 1.1.35 checks the RAW view's CPU address before calling the thumbnail generator. If the address is absent, the shot follows GCam's existing continuation for an omitted thumbnail. An addressable RAW view still follows the original thumbnail path. The guard leaves RAW merge, finishing, and gallery output on their existing paths.
+
 ## Install and test
 
 1. Download `pixel-camera-fairphone-preview.mpp` from a [Fairphone 4 and 5 prerelease](https://github.com/petebaker17/Pixel-Camera/releases) and add it as a **local** Morphe source. Select the preview as the source for this patching run.
