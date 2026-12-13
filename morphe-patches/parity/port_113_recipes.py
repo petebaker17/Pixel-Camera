@@ -245,6 +245,24 @@ def patch_slow_motion_profile(decoded):
 """)
 
 
+def patch_accessibility_actions(decoded):
+    # This API 36.1 action is constructed and discarded. Avoid resolving it
+    # when BottomSheetBehavior initializes the shared accessibility actions.
+    unused_action = """    new-instance v0, Leah;
+
+    sget v1, Ldwv;->a:I
+
+    sget-object v1, Landroid/view/accessibility/AccessibilityNodeInfo$AccessibilityAction;->ACTION_SET_EXTENDED_SELECTION:Landroid/view/accessibility/AccessibilityNodeInfo$AccessibilityAction;
+
+    const v2, 0x102005f
+
+    invoke-direct/range {v0 .. v5}, Leah;-><init>(Ljava/lang/Object;ILjava/lang/CharSequence;Leat;Ljava/lang/Class;)V
+
+"""
+    replace_once(decoded / "smali/eah.smali", unused_action, "",
+                 ".method static constructor <clinit>()V")
+
+
 def patch_recipe_capture(decoded):
     patch_opencl_prewarming(decoded)
     patch_logical_camera_resolution(decoded)
@@ -252,6 +270,7 @@ def patch_recipe_capture(decoded):
     patch_manual_white_balance_keys(decoded)
     patch_fairphone_stream_limits(decoded)
     patch_slow_motion_profile(decoded)
+    patch_accessibility_actions(decoded)
     helpers = decoded / "smali_classes3" / HELPER_PACKAGE / "TomteInitHelper.smali"
     # Use the same three noise-reduction paths as the existing Photo settings.
     nr = ".method public static getNoiseReductionMode()I"
