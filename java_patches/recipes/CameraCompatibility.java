@@ -34,6 +34,7 @@ public final class CameraCompatibility {
             new ConcurrentHashMap<>();
     private static final Set<String> LOGGED_RAW_CONFIGS = ConcurrentHashMap.newKeySet();
     private static final Set<String> LOGGED_ZOOM_CAMERAS = ConcurrentHashMap.newKeySet();
+    private static final Set<String> LOGGED_CONFIGURATIONS = ConcurrentHashMap.newKeySet();
     private static volatile CameraManager manager;
     private static volatile boolean hasPixelEisRegion;
     private static volatile String knownPublicIds = "";
@@ -137,10 +138,8 @@ public final class CameraCompatibility {
         if (info == null) return format;
         var streams = info.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
         if (streams == null) return format;
-        if (Integer.valueOf(CameraCharacteristics.LENS_FACING_FRONT)
-                .equals(info.get(CameraCharacteristics.LENS_FACING))
-                && streams.isOutputSupportedFor(ImageFormat.RAW10)) {
-            if (LOGGED_RAW_CONFIGS.add(id)) Log.i(TAG, "Using stock Camera2 RAW10 on front camera ID " + id);
+        if (streams.isOutputSupportedFor(ImageFormat.RAW10)) {
+            if (LOGGED_RAW_CONFIGS.add(id)) Log.i(TAG, "Using stock Camera2 RAW10 on ID " + id);
             return format;
         }
         if (!streams.isOutputSupportedFor(ImageFormat.RAW_SENSOR)) return format;
@@ -155,8 +154,17 @@ public final class CameraCompatibility {
     public static void recordCamera(CameraManager cameras, String id, CameraCharacteristics info) {
         if (!FAIRPHONE) return;
         manager = cameras;
-        if (CAMERAS.putIfAbsent(id, info) == null && FAIRPHONE_4 && hasEisRegion(info)) {
-            hasPixelEisRegion = true;
+        if (CAMERAS.putIfAbsent(id, info) == null) {
+            if (FAIRPHONE_4 && hasEisRegion(info)) hasPixelEisRegion = true;
+            try {
+                var streams = info.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
+                String highSpeed = streams == null ? "[]" : Arrays.toString(streams.getHighSpeedVideoSizes());
+                Log.i(TAG, "Camera2 topology ID " + id + " physical=" + info.getPhysicalCameraIds()
+                        + " zoom=" + info.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE)
+                        + " highSpeedSizes=" + highSpeed);
+            } catch (RuntimeException exception) {
+                Log.w(TAG, "Could not read optional Camera2 topology for ID " + id, exception);
+            }
         }
     }
 
@@ -221,8 +229,19 @@ public final class CameraCompatibility {
         return FAIRPHONE;
     }
 
-    public static String cameraForConfiguration(String id, boolean nightSight) {
-        return availableCameraForFacing(id, FAIRPHONE_4 && nightSight);
+    public static String cameraForConfiguration(String id, String mode) {
+        if (!FAIRPHONE) return id;
+        boolean preferPhysical = FAIRPHONE_4 && ("NIGHT_SIGHT".equals(mode) || "PORTRAIT".equals(mode)
+                || "VIDEO".equals(mode) || "SLOW_MOTION".equals(mode) || "VIDEO_NIGHT_SIGHT".equals(mode));
+        String selected = availableCameraForFacing(id, preferPhysical);
+        if (LOGGED_CONFIGURATIONS.add(mode + ":" + id + ":" + selected)) {
+            Log.i(TAG, "Camera2 configuration mode=" + mode + " requested=" + id + " selected=" + selected);
+        }
+        return selected;
+    }
+
+    public static boolean recomputeBurstExposure(boolean stock, CaptureRequest.Key<?> hybridAe) {
+        return stock || (FAIRPHONE_4 && hybridAe == null);
     }
 
     public static CaptureResult.Key<?> sensorTemperatureKey(String id, CaptureResult.Key<?> key) {
@@ -264,8 +283,12 @@ public final class CameraCompatibility {
         if (info == null || !isLogical(info)
                 || !Integer.valueOf(CameraCharacteristics.LENS_FACING_BACK)
                         .equals(info.get(CameraCharacteristics.LENS_FACING))) return false;
-        var cameras = info.getPhysicalCameraIds();
-        if (cameras.size() < 2 || (!id.equals(wideId) && !cameras.contains(wideId))) return false;
+        CameraCharacteristics wide = camera(wideId);
+        if (!id.equals(wideId) && !info.getPhysicalCameraIds().contains(wideId)) {
+            if (wide == null) return false;
+            double ratio = focalRatio(info) / focalRatio(wide);
+            if (!Double.isFinite(ratio) || Math.abs(ratio - 1) > 0.12) return false;
+        }
         Range<Float> zoomRange = info.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE);
         if (zoomRange == null || !(zoomRange.getLower() > 0f && zoomRange.getLower() < 1f)
                 || zoomRange.getUpper() < 1f || !Float.isFinite(zoomRange.getUpper())) return false;

@@ -145,6 +145,22 @@
     return-object v10
 .end method
 
+.method public static patchProbeBeforeRotation(@RGB@@METADATA@)V
+    .locals 3
+
+    invoke-static {p1}, @HELPER@->captureLookState(@METADATA@)[F
+    move-result-object v0
+    const-string v1, "sync-before-rotation"
+    invoke-static {v1, v0}, @DIAGNOSTICS@->startRgbTrace(Ljava/lang/String;[F)I
+    move-result v0
+    if-eqz v0, :done
+    const-string v1, "unrotated-rgb"
+    sget-object v2, Laaeb;->b:Laaeb;
+    invoke-static {v0, v1, p0, v2}, @HELPER@->patchProbeLookRgb(ILjava/lang/String;@RGB@Laaeb;)V
+    :done
+    return-void
+.end method
+
 .method private static patchEncodeRgbWithControls(@RGB@@OPTIONS@Laaeb;@METADATA@FFFI)[B
     .locals 9
 

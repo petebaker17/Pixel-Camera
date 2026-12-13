@@ -134,7 +134,7 @@ def build(args):
             "raf", "rie", "rji", "qvb",
         ]
         if args.fairphone:
-            audited_classes += ["mvu", "pjc", "orb", "ord", "phl", "knd", "kow", "klv", "jzt", "tj",
+            audited_classes += ["mvu", "pjc", "orb", "ord", "phl", "lmb", "knd", "kow", "klv", "jzt", "tj",
                                 "mzb", "aaja", "aajb", "aajc", "ohr", "qex", "qfh", "sou",
                                 "mxu", "mzx", "com/google/googlex/gcam/imageproc/Resample",
                                 "com/google/android/patch/cameralooks/TomteInitHelper",

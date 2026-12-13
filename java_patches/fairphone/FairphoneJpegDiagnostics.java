@@ -2,10 +2,12 @@ package com.google.android.patch.cameralooks;
 
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.hardware.HardwareBuffer;
 import android.util.Log;
 
 import java.util.HashSet;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 public final class FairphoneJpegDiagnostics {
     private static final String TAG = "PixelCameraFairphone";
@@ -15,6 +17,7 @@ public final class FairphoneJpegDiagnostics {
     private static final int UNREADABLE = -2;
     private static final int MAX_RGB_TRACES = 6;
     private static final Set<String> TRACED_LOOKS = new HashSet<>();
+    private static final Set<String> PREVIEW_OUTCOMES = ConcurrentHashMap.newKeySet();
 
     private FairphoneJpegDiagnostics() {}
 
@@ -64,6 +67,18 @@ public final class FairphoneJpegDiagnostics {
 
     public static void copyFailed() {
         Log.w(TAG, "The processed Look JPEG could not be produced. Encoding the original HDR+ image.");
+    }
+
+    public static void deferRotation() {
+        Log.w(TAG, "The native RGB rotation failed. Keeping the HDR+ source for rotation during JPEG encoding.");
+    }
+
+    public static void previewLook(int look, HardwareBuffer source, HardwareBuffer result) {
+        if (look < 100 || !FairphoneDiagnosticsConsent.enabled()) return;
+        String output = result == null ? "retry" : result == source ? "source" : "graded-buffer";
+        if (PREVIEW_OUTCOMES.add(look + ":" + output)) {
+            Log.i(TAG, "Preview Look " + look + " output=" + output);
+        }
     }
 
     public static void observe(String route, byte[] jpeg) {

@@ -117,8 +117,11 @@ def patch_fairphone(decoded, preview_version):
     diagnose_native_camera_creation(primary / "mvu.smali")
     patch_hdr_capture_diagnostics(decoded)
     patch_hdr_jpeg_handoff(decoded)
+    patch_preview_look_diagnostics(decoded)
     patch_phase_detection_streams(primary)
     patch_camera_configuration(primary)
+    patch_video_configuration(decoded)
+    patch_burst_exposure(primary)
     patch_sensor_temperature(primary)
     patch_mode_switch_animation(secondary)
     patch_photo_lens_switch(primary)
@@ -204,7 +207,12 @@ def patch_hdr_jpeg_handoff(decoded):
     if-eqz v1, :stock_rgb_encoder
     move-object/16 v17, v0
     move-object/16 v18, v3
-    sget-object v19, Laaeb;->b:Laaeb;
+    move-object/from16 v1, p1
+    iget-object v1, v1, Lmxt;->patchJpegRotation:Laaeb;
+    if-nez v1, :rgb_rotation_ready
+    sget-object v1, Laaeb;->b:Laaeb;
+    :rgb_rotation_ready
+    move-object/16 v19, v1
     move-object/16 v20, p2
     move/16 v21, v13
     move/16 v22, v14
@@ -244,6 +252,47 @@ def patch_hdr_jpeg_handoff(decoded):
         implementation = implementation.replace(f"@{token}@", descriptor)
     with helper.open("a", encoding="utf-8") as out:
         out.write("\n" + implementation)
+
+    # Pixel rotates synchronous RGB before JPEG. Keep the original if the
+    # native rotation rejects the destination and let the JPEG encoder rotate.
+    mxt = decoded / "smali_classes2/mxt.smali"
+    replace_once(mxt, "# instance fields", "# instance fields\n.field public patchJpegRotation:Laaeb;\n")
+    rgb_prepare = f".method public final c({gcam}InterleavedImageU8;{gcam}YuvImage;{metadata}Luhf;)Lmxt;"
+    replace_once(encoder, "    .locals 4", "    .locals 5\n\n    move-object v4, p3", rgb_prepare)
+    replace_once(encoder, "    :cond_5\n    if-eqz p1, :cond_6", (
+        "    :cond_5\n    const/4 v2, 0x0\n    if-eqz p1, :cond_6"
+    ), rgb_prepare)
+    rotate = f"    invoke-static {{p0, v1, p3}}, {resample}->b({copy_args})V"
+    replace_once(encoder, rotate, f"""    invoke-static {{}}, {FAIRPHONE}->isSupportedDevice()Z
+    move-result v3
+    if-eqz v3, :stock_rotate_rgb
+    invoke-static {{p0, v4}}, {HELPER}->patchProbeBeforeRotation({rgb}{metadata})V
+    invoke-static {{p0, v1, p3}}, {resample}->patchRotateRgb({copy_args})Z
+    move-result v3
+    invoke-virtual {{p0}}, {rgb}->h()V
+    invoke-virtual {{p3}}, {write_view}->c()V
+    if-nez v3, :rotation_copied
+    invoke-virtual {{v0}}, {gcam}InterleavedImageU8;->h()V
+    move-object v2, v1
+    invoke-static {{}}, {JPEG_DIAGNOSTICS}->deferRotation()V
+    goto :cond_6
+
+    :stock_rotate_rgb
+{rotate}
+    :rotation_copied""", rgb_prepare)
+    replace_once(encoder, "    return-object p0", (
+        "    iput-object v2, p0, Lmxt;->patchJpegRotation:Laaeb;\n    return-object p0"
+    ), rgb_prepare)
+
+
+def patch_preview_look_diagnostics(decoded):
+    helper = decoded / "smali_classes3" / HELPER_PACKAGE / "TomteInitHelper.smali"
+    buffer = "Landroid/hardware/HardwareBuffer;"
+    grade = f"    invoke-static {{p0, v0, p1, p2, p3}}, {HELPER}->nativeGradePreview({buffer}IIJ){buffer}"
+    replace_once(helper, grade + "\n\n    move-result-object v2", (
+        grade + "\n\n    move-result-object v2\n"
+        f"    invoke-static {{v0, p0, v2}}, {JPEG_DIAGNOSTICS}->previewLook(I{buffer}{buffer})V"
+    ), f".method public static gradePreview({buffer}IJ){buffer}")
 
 
 def patch_phase_detection_streams(primary):
@@ -497,8 +546,7 @@ def patch_stabilization(primary):
 
 def patch_camera_configuration(primary):
     # Revalidate camera IDs before the stock builders read characteristics
-    # and choose streams. On FP4, Night Sight needs the equivalent physical
-    # rear camera when its logical session drops the metering RAW stream.
+    # and choose streams. Some modes fail to start on the FP4 logical camera.
     config = primary / "phl.smali"
     replace_once(config, "    .locals 19", (
         "    .locals 19\n\n"
@@ -510,14 +558,10 @@ def patch_camera_configuration(primary):
 .method private static patchConfigurationCamera(Lvkq;Ltfc;)Lvkq;
     .locals 2
 
-    sget-object v0, Ltfc;->j:Ltfc;
-    const/4 v1, 0x0
-    if-ne p1, v0, :select_camera
-    const/4 v1, 0x1
-
-    :select_camera
+    invoke-virtual {{p1}}, Ljava/lang/Enum;->name()Ljava/lang/String;
+    move-result-object v1
     iget-object v0, p0, Lvkq;->a:Ljava/lang/String;
-    invoke-static {{v0, v1}}, {COMPATIBILITY}->cameraForConfiguration(Ljava/lang/String;Z)Ljava/lang/String;
+    invoke-static {{v0, v1}}, {COMPATIBILITY}->cameraForConfiguration(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
     move-result-object v1
     invoke-virtual {{v0, v1}}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
     move-result v0
@@ -529,6 +573,79 @@ def patch_camera_configuration(primary):
     return-object p0
 .end method
 """)
+
+
+def patch_video_configuration(decoded):
+    # Video picks its CameraGraph ID independently of the still-photo config.
+    # Resolve it before the profile and stream sizes are selected.
+    selector = decoded / "smali/lmb.smali"
+    replace_once(selector, "    .locals 3", "    .locals 4", ".method public final c()Lvkq;")
+    replace_once(selector, "    move-result-object p0\n\n    return-object p0", f"""    move-result-object v1
+    if-eqz v1, :camera_selected
+
+    invoke-virtual {{p0}}, Llmb;->b()Ltfc;
+    move-result-object v0
+    invoke-virtual {{v0}}, Ljava/lang/Enum;->name()Ljava/lang/String;
+    move-result-object v0
+    iget-object v2, v1, Lvkq;->a:Ljava/lang/String;
+    invoke-static {{v2, v0}}, {COMPATIBILITY}->cameraForConfiguration(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
+    move-result-object v0
+    invoke-virtual {{v2, v0}}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+    move-result v2
+    if-nez v2, :camera_selected
+    invoke-static {{v0}}, Lvkq;->b(Ljava/lang/String;)Lvkq;
+    move-result-object v1
+
+    :camera_selected
+    return-object v1""", ".method public final c()Lvkq;")
+    replace_once(selector, "    iget-object p0, p0, Llmb;->h:Ljava/lang/Object;\n\n"
+                 "    invoke-direct {v2, p0}, Lvci;-><init>(Lvko;)V\n\n"
+                 "    invoke-direct {v1, v2, p0}, Lvgi;-><init>(Lvcj;Lvko;)V", (
+                     "    iget-object v3, p0, Llmb;->h:Ljava/lang/Object;\n\n"
+                     "    invoke-direct {v2, v3}, Lvci;-><init>(Lvko;)V\n\n"
+                     "    invoke-direct {v1, v2, v3}, Lvgi;-><init>(Lvcj;Lvko;)V"
+                 ), ".method public final c()Lvkq;")
+    video = decoded / "smali_classes2/jek.smali"
+    replace_once(video, "    :goto_d\n    invoke-virtual {v2, v3, v4}, Lljy;->o(Luws;Luwu;)Z", f"""    :goto_d
+    sget-object v5, Ltfc;->f:Ltfc;
+    if-ne v1, v5, :check_video_profile
+    invoke-static {{}}, {FAIRPHONE}->isSupportedDevice()Z
+    move-result v5
+    if-eqz v5, :check_video_profile
+    invoke-virtual {{v3}}, Luws;->h()Z
+    move-result v5
+    if-nez v5, :check_video_profile
+    sget-object v5, Luws;->g:Luws;
+    invoke-virtual {{v2, v5, v4}}, Lljy;->o(Luws;Luwu;)Z
+    move-result v6
+    if-nez v6, :use_high_speed
+    iget-object v6, v2, Lljy;->a:Ljava/lang/Object;
+    invoke-interface {{v6, v5}}, Ljava/util/Map;->get(Ljava/lang/Object;)Ljava/lang/Object;
+    move-result-object v6
+    check-cast v6, Ljava/util/List;
+    if-eqz v6, :check_video_profile
+    invoke-interface {{v6}}, Ljava/util/List;->isEmpty()Z
+    move-result v5
+    if-nez v5, :check_video_profile
+    const/4 v5, 0x0
+    invoke-interface {{v6, v5}}, Ljava/util/List;->get(I)Ljava/lang/Object;
+    move-result-object v4
+    check-cast v4, Luwu;
+
+    :use_high_speed
+    sget-object v3, Luws;->g:Luws;
+
+    :check_video_profile
+    invoke-virtual {{v2, v3, v4}}, Lljy;->o(Luws;Luwu;)Z""")
+
+
+def patch_burst_exposure(primary):
+    current = "    iget-boolean v1, p0, Lmtm;->b:Z"
+    replace_once(primary / "mtm.smali", current, current + (
+        f"\n\n    sget-object v2, Ltrx;->a:{CAMERA_REQUEST_KEY}\n"
+        f"    invoke-static {{v1, v2}}, {COMPATIBILITY}->recomputeBurstExposure(Z{CAMERA_REQUEST_KEY})Z\n"
+        "    move-result v1"
+    ), ".method public final a()Lcom/google/googlex/gcam/BuildPayloadBurstSpecOptions;")
 
 
 def patch_sensor_temperature(primary):
