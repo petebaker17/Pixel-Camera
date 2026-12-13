@@ -2,7 +2,9 @@ package com.google.android.patch.cameralooks;
 
 import android.app.ActivityManager;
 import android.app.Application;
+import android.app.BackgroundServiceStartNotAllowedException;
 import android.content.Context;
+import android.content.Intent;
 import android.graphics.ImageFormat;
 import android.hardware.camera2.CameraCharacteristics;
 import android.hardware.camera2.params.StreamConfigurationMap;
@@ -48,6 +50,15 @@ public final class FairphoneCompatibility {
             Log.i(TAG, "Camera compatibility enabled on " + Build.DEVICE + ", SDK " + Build.VERSION.SDK_INT);
         }
         return SUPPORTED_DEVICE;
+    }
+
+    public static void startKeepAliveService(Context context, Intent intent) {
+        try {
+            context.startService(intent);
+        } catch (BackgroundServiceStartNotAllowedException exception) {
+            if (!SUPPORTED_DEVICE) throw exception;
+            Log.i(TAG, "Android denied optional camera prewarm while the app was in the background");
+        }
     }
 
     public static void logCamera(CameraCharacteristics camera, String cameraId) {

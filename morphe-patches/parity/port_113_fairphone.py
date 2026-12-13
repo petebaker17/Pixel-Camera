@@ -37,6 +37,15 @@ def patch_fairphone(decoded, preview_version):
         "    return-void\n\n"
         "    :camera_application_start\n"
     ), ".method public final onCreate()V")
+    keepalive = primary / "com/google/android/apps/camera/keepalive/KeepAliveBroadcastReceiver.smali"
+    replace_once(keepalive, (
+        "    invoke-virtual {p1, p2}, Landroid/content/Context;"
+        "->startService(Landroid/content/Intent;)Landroid/content/ComponentName;"
+    ), (
+        f"    invoke-static {{p1, p2}}, {FAIRPHONE}->startKeepAliveService("
+        "Landroid/content/Context;Landroid/content/Intent;)V"
+    ), ".method public final onReceive(Landroid/content/Context;Landroid/content/Intent;)V")
+
     diagnostics = decoded / "smali_classes3" / HELPER_PACKAGE / "FairphoneDiagnosticsActivity.smali"
     source = diagnostics.read_text(encoding="utf-8")
     # javac can inline the compile-time version field into the report builder.
@@ -239,8 +248,13 @@ def patch_native_photo_zoom(primary, secondary):
     # their stock coordinator. Compose observes session changes on this state.
     coordinator = primary / "kow.smali"
     replace_once(coordinator, "# direct methods", ".field public final patchPhotoZoom:Lcaw;\n\n\n# direct methods")
-    registration = "    iput-object v0, p0, Lkow;->a:Ljava/util/List;"
-    replace_once(coordinator, registration, registration + (
+    # Build and validate the stock observer array before reusing its scratch
+    # registers. In particular, v1 still holds index 3 during array assembly.
+    observer_array = (
+        "    invoke-static {v2}, Luvx;->g([Luvs;)Luvs;\n\n"
+        "    move-result-object p3"
+    )
+    replace_once(coordinator, observer_array, observer_array + (
         "\n\n    new-instance v0, Lcbg;\n"
         "    const/4 v1, 0x0\n"
         "    sget-object v2, Lcby;->c:Lcby;\n"
