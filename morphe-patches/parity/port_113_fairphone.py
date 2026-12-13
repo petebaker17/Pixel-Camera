@@ -7,6 +7,8 @@ from port_113_features import HELPER, HELPER_PACKAGE, replace_once
 
 FAIRPHONE_SOURCES = Path(__file__).resolve().parents[2] / "java_patches" / "fairphone"
 FAIRPHONE = f"L{HELPER_PACKAGE}/FairphoneCompatibility;"
+COMPATIBILITY = f"L{HELPER_PACKAGE}/CameraCompatibility;"
+PHOTO_LENS_BUTTON = f"L{HELPER_PACKAGE}/PhotoLensButton;"
 CAMERA_REQUEST_KEY = "Landroid/hardware/camera2/CaptureRequest$Key;"
 GCAM_INIT_PARAMS = "Lcom/google/googlex/gcam/InitParams;"
 GCAM_METADATA = "Lcom/google/googlex/gcam/StaticMetadata;"
@@ -98,6 +100,82 @@ def patch_fairphone(decoded, preview_version):
     select_fairphone_cpu_processing(primary)
     guard_android_framework_calls(secondary)
     diagnose_native_camera_creation(primary / "mvu.smali")
+    patch_photo_lens_switch(primary)
+
+
+def patch_photo_lens_switch(primary):
+    # Apply the selection before OneConfig reads Camera2 characteristics,
+    # selects preview sizes and constructs a new Photo session.
+    start = primary / "orb.smali"
+    select = "    if-eqz v1, :cond_f"
+    replace_once(start, select, select + (
+        "\n\n    invoke-virtual {p1, v1}, Lord;->patchSelectPhotoCamera(Lvkq;)Lvkq;\n"
+        "    move-result-object v1"
+    ), ".method public final fl(Ljava/lang/Object;)Ljava/lang/Object;")
+    # The normal first retry can reopen the wide sensor if the ultrawide HAL
+    # rejects the session. The stock retry and cleanup still own the camera.
+    retry = "    :cond_d\n    invoke-virtual {v9}, Lorg;->close()V"
+    replace_once(start, retry, (
+        "    :cond_d\n"
+        "    move-object v4, v1\n"
+        "    check-cast v4, Lphp;\n"
+        "    invoke-virtual {v7, v4}, Lord;->patchPhotoLensFailed(Lphp;)V\n\n"
+        "    invoke-virtual {v9}, Lorg;->close()V"
+    ), ".method public final fl(Ljava/lang/Object;)Ljava/lang/Object;")
+
+    module = primary / "ord.smali"
+    replace_once(module, ".implements Lmlq;", ".implements Lmlq;\n.implements Landroid/view/View$OnClickListener;")
+    replace_once(module, "# direct methods", (
+        ".field private patchPhotoUltrawideId:Ljava/lang/String;\n"
+        ".field private patchPhotoUseUltrawide:Z\n"
+        f".field private patchPhotoLensButton:{PHOTO_LENS_BUTTON}\n\n\n"
+        "# direct methods"
+    ))
+    replace_once(module, "    .locals 2", (
+        "    .locals 2\n\n    invoke-direct {p0}, Lord;->patchRemovePhotoLens()V"
+    ), ".method protected final ht()V")
+    closing = "    invoke-virtual {v6}, Lorg;->close()V"
+    replace_once(module, closing, (
+        "    invoke-direct {v0}, Lord;->patchRemovePhotoLens()V\n\n" + closing
+    ), ".method public final d(Lphp;Loqr;Ladvm;)Ljava/lang/Object;")
+    reuse = '    const-string v0, "Reusing existing camera."'
+    replace_once(module, reuse, (
+        "    invoke-virtual {v0}, Lord;->c()Lphp;\n"
+        "    move-result-object v3\n"
+        "    if-nez v3, :skip_photo_lens_refresh\n"
+        "    invoke-direct {v0}, Lord;->patchUpdatePhotoLens()V\n\n"
+        "    :skip_photo_lens_refresh\n" + reuse
+    ), ".method public final d(Lphp;Loqr;Ladvm;)Ljava/lang/Object;")
+    ready = (
+        "    sget-object v5, Lors;->b:Lors;\n\n"
+        "    invoke-interface {v0, v5}, Luwc;->a(Ljava/lang/Object;)V"
+    )
+    replace_once(module, ready, ready + (
+        "\n\n    invoke-direct {v1}, Lord;->patchUpdatePhotoLens()V"
+    ), ".method public final R(Lphh;Loqr;Lphh;Ladvm;)Ljava/lang/Object;")
+    methods = Path(__file__).with_name("fairphone_photo_lens_113.smali").read_text(encoding="utf-8")
+    with module.open("a", encoding="utf-8") as out:
+        out.write("\n" + methods.replace("@COMPATIBILITY@", COMPATIBILITY)
+                  .replace("@LENS_BUTTON@", PHOTO_LENS_BUTTON))
+
+    # Keep the user's main rear picture-size preference when the ultrawide
+    # needs a different size from its own stream configuration.
+    preference_write = "    invoke-virtual {v12, v13, v3}, Lrgu;->j(Ljava/lang/String;Ljava/lang/String;)V"
+    replace_once(primary / "phl.smali", preference_write, (
+        f"    invoke-static {{}}, {COMPATIBILITY}->supportsPhotoLensSwitch()Z\n"
+        "    move-result v5\n"
+        "    if-eqz v5, :save_picture_size\n"
+        "    move-object/from16 v5, p2\n"
+        "    sget-object v6, Ltfc;->b:Ltfc;\n"
+        "    if-ne v5, v6, :save_picture_size\n"
+        "    move-object/from16 v5, p1\n"
+        "    iget-object v5, v5, Lvkq;->a:Ljava/lang/String;\n"
+        f"    invoke-static {{v5}}, {COMPATIBILITY}->isRearUltrawide(Ljava/lang/String;)Z\n"
+        "    move-result v5\n"
+        "    if-nez v5, :picture_size_ready\n\n"
+        "    :save_picture_size\n" + preference_write + "\n\n"
+        "    :picture_size_ready"
+    ), ".method public final a(Lvkq;Ltfc;)Lopc;")
 
 
 def allow_fairphone_tuning_fallback(init):

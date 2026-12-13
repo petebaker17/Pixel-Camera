@@ -30,6 +30,10 @@ The same trace starts the AVC and audio codec configuration in Video and Slow Mo
 
 Quick zoom uses the active Camera2 session's range and focal lengths. A session with a single optical stop shows a 2× digital shortcut when it supports that ratio. On FP4, the direct rear session can only zoom with the sensor it opens. Pixel Camera's manual-lens range conversion now maps a single-value input range to a finite zoom value. The `PixelCameraFairphone` log reports the active ID, supported range, and quick stops.
 
+### 1.1.29 ultrawide in Photo
+
+On FP4, **Ultrawide** appears beside the zoom controls when Camera2 exposes an independently openable rear ultrawide with JPEG, YUV, and RAW output. Tap **Wide** to return. Pixel Camera closes the old session and builds the new one from the chosen camera's sensor metadata and stream sizes. Both lenses use the existing GCam Bayer capture and processing path. If the ultrawide session fails to open, the app reports it and retries the wide sensor. The `PixelCameraFairphone` log records which rear camera Photo opens.
+
 ### Earlier preview builds
 
 The startup traces and four longer device logs cover older preview builds through 1.1.24. The 1.1.26 build checks the patched 11.3 bytecode. Preview, file saving and image quality still need verification on the Fairphone itself.

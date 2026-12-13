@@ -252,6 +252,44 @@ public final class CameraCompatibility {
         return FAIRPHONE_4 && "2".equals(id);
     }
 
+    public static boolean supportsPhotoLensSwitch() {
+        return FAIRPHONE_4;
+    }
+
+    public static String photoUltrawideCamera(String mainId) {
+        if (!supportsPhotoLensSwitch()) return null;
+        CameraManager cameras = manager;
+        CameraCharacteristics main = camera(mainId);
+        if (cameras == null || !supportsPhysicalPhoto(main)) return null;
+        double mainFocalRatio = focalRatio(main);
+        if (mainFocalRatio <= 0 || !Double.isFinite(mainFocalRatio)) return null;
+        double widest = mainFocalRatio * 0.85;
+        String ultrawide = null;
+        try {
+            for (String id : cameras.getCameraIdList()) {
+                if (id.equals(mainId)) continue;
+                CameraCharacteristics candidate = camera(id);
+                if (!supportsPhysicalPhoto(candidate) || !isRearUltrawide(id)) continue;
+                double ratio = focalRatio(candidate);
+                if (ratio > 0 && ratio < widest) {
+                    ultrawide = id;
+                    widest = ratio;
+                }
+            }
+        } catch (CameraAccessException | RuntimeException e) {
+            Log.w(TAG, "Could not enumerate rear Photo lenses", e);
+        }
+        return ultrawide;
+    }
+
+    private static boolean supportsPhysicalPhoto(CameraCharacteristics info) {
+        if (info == null || isLogical(info) || !Integer.valueOf(CameraCharacteristics.LENS_FACING_BACK)
+                .equals(info.get(CameraCharacteristics.LENS_FACING))) return false;
+        var streams = info.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
+        return streams != null && streams.isOutputSupportedFor(ImageFormat.JPEG)
+                && streams.isOutputSupportedFor(ImageFormat.YUV_420_888) && hasRaw(info);
+    }
+
     private static CameraCharacteristics camera(String id) {
         if (id == null) return null;
         CameraCharacteristics info = CAMERAS.get(id);
