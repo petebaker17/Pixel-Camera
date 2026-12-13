@@ -114,11 +114,91 @@ def patch_fairphone(decoded, preview_version):
     guard_android_framework_calls(secondary)
     diagnose_native_camera_creation(primary / "mvu.smali")
     patch_hdr_capture_diagnostics(decoded)
+    patch_phase_detection_streams(primary)
+    patch_mode_switch_animation(secondary)
     patch_photo_lens_switch(primary)
     patch_native_photo_zoom(primary, secondary)
     patch_stabilization(primary)
     patch_camera_sweep(primary)
     patch_diagnostics_entry(decoded)
+
+
+def patch_phase_detection_streams(primary):
+    # The stock providers all pass the selected camera and format to qex.
+    # Leave an unadvertised phase-detection stream out of the provider map.
+    factory = primary / "ohr.smali"
+    select_provider = ".method public final synthetic a()Ljava/lang/Object;"
+    for missing in ("cond_1", "cond_2", "cond_3"):
+        camera_present = f"    if-eqz v8, :{missing}\n\n    new-instance v6, Lqex;"
+        replace_once(factory, camera_present, (
+            f"    if-eqz v8, :{missing}\n\n"
+            "    invoke-static {v8, v9}, Lqex;->patchHasPhaseDetectionOutput(Lvkn;I)Z\n"
+            "    move-result v6\n"
+            f"    if-eqz v6, :{missing}\n\n"
+            "    new-instance v6, Lqex;"
+        ), select_provider)
+
+    provider = primary / "qex.smali"
+    with provider.open("a", encoding="utf-8") as out:
+        out.write(f"""
+.method public static patchHasPhaseDetectionOutput(Lvkn;I)Z
+    .locals 2
+
+    invoke-static {{}}, {FAIRPHONE}->isSupportedDevice()Z
+    move-result v0
+    if-eqz v0, :supported
+
+    invoke-interface {{p0, p1}}, Lvkn;->C(I)Ljava/util/List;
+    move-result-object v0
+    invoke-interface {{v0}}, Ljava/util/List;->isEmpty()Z
+    move-result v0
+    if-eqz v0, :supported
+
+    invoke-interface {{p0}}, Lvkn;->k()Lvkq;
+    move-result-object v1
+    iget-object v1, v1, Lvkq;->a:Ljava/lang/String;
+    invoke-static {{v1, p1}}, {FAIRPHONE}->logMissingPhaseDetectionOutput(Ljava/lang/String;I)V
+    const/4 v0, 0x0
+    return v0
+
+    :supported
+    const/4 v0, 0x1
+    return v0
+.end method
+""")
+
+    # Two session branches expect the main PD provider. Let them reach the
+    # same continuation as the stock branches where a PD stream is optional.
+    frame_server = primary / "qfh.smali"
+    required_provider = (
+        "    invoke-interface {v4, v0}, Ljava/util/Map;->get(Ljava/lang/Object;)Ljava/lang/Object;\n\n"
+        "    move-result-object v4\n\n"
+        "    check-cast v4, Ladsx;"
+    )
+    required_flow = required_provider + (
+        "\n\n    invoke-virtual {v4}, Ljava/lang/Object;->getClass()Ljava/lang/Class;\n\n"
+        "    invoke-interface {v4}, Ladsx;->a()Ljava/lang/Object;\n\n"
+        "    move-result-object v4\n\n"
+        "    check-cast v4, Lvfe;\n\n"
+        "    invoke-interface {v13, v0, v4}, Ljava/util/Map;->put(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;\n\n"
+    )
+    for continuation in ("    goto :goto_1\n\n    :cond_5", "    :cond_6\n    :goto_1"):
+        replace_once(frame_server, required_flow + continuation, required_flow.replace(
+            "    check-cast v4, Ladsx;",
+            "    if-eqz v4, :cond_6\n\n    check-cast v4, Ladsx;",
+        ) + continuation, select_provider)
+
+
+def patch_mode_switch_animation(secondary):
+    # The adjacent mode can be a FrameLayout. The stock animation only reads
+    # the bounds, which are available on every View.
+    animation = secondary / "sou.smali"
+    signature = ".method public final onAnimationUpdate(Landroid/animation/ValueAnimator;)V"
+    replace_once(animation, "    check-cast p0, Landroid/widget/TextView;\n\n", "", signature)
+    for edge in ("getLeft", "getRight"):
+        replace_once(animation,
+                     f"    invoke-virtual {{p0}}, Landroid/widget/TextView;->{edge}()I",
+                     f"    invoke-virtual {{p0}}, Landroid/view/View;->{edge}()I", signature)
 
 
 def patch_hdr_capture_diagnostics(decoded):

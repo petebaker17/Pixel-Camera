@@ -122,6 +122,11 @@ public final class FairphoneCompatibility {
         Log.i(TAG, "Gcam_Create sensor " + index + " role=" + sensor + " facing=" + facing);
     }
 
+    public static void logMissingPhaseDetectionOutput(String cameraId, int format) {
+        Log.i(TAG, "Camera2 ID " + cameraId + " has no phase-detection output for format 0x"
+                + Integer.toHexString(format));
+    }
+
     public static IllegalStateException gcamCreationFailed(long count) {
         String message = count == 0
                 ? "Gcam_Create received no RAW-capable camera metadata"
