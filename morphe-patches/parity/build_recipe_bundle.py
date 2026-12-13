@@ -11,12 +11,52 @@ import tempfile
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from port_113_capture_options import patch_capture_options
+from port_113_fairphone import FAIRPHONE_SOURCES, patch_fairphone
 from port_113_recipes import compile_looks, patch_recipe_capture
 
 UPSTREAM_SHA256 = "877122bf54ece01dc1d4558f4f522fd2ccd190906d3416a24f196e75d4aafc74"
 PAYLOAD = "camera-11.3/"
 UPDATED_DEXES = {"classes.dex": "smali", "classes2.dex": "smali_classes2", "classes3.dex": "smali_classes3"}
 MANIFEST = "META-INF/MANIFEST.MF"
+RESOURCES = PAYLOAD + "resources.zip"
+PATCH_DEX = "classes.dex"
+PATCH_CLASSES = "app/morphe/patches/pixelcamera/parity/Camera113PatchKt"
+
+
+def compile_fairphone_resource_patch(args, work):
+    patch_jar = work / "fairphone-resource-patch.jar"
+    subprocess.run([
+        args.java, f"-Djava.io.tmpdir={work}", "-cp", str(args.kotlin_lib / "*"),
+        "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler",
+        "-jvm-target", "17", "-language-version", "2.2", "-no-stdlib", "-no-reflect",
+        "-classpath", args.patcher, "-d", patch_jar, Path(__file__).with_name("Camera113Patch.kt"),
+    ], check=True)
+    dex_dir = work / "fairphone-patcher-dex"
+    dex_dir.mkdir()
+    subprocess.run([
+        args.d8, "--min-api", "31", "--lib", args.android_jar, "--classpath", args.patcher,
+        "--output", dex_dir, patch_jar,
+    ], check=True)
+    return patch_jar, dex_dir / PATCH_DEX
+
+
+def add_fairphone_diagnostics_launcher(args, source, work):
+    manifest = work / "AndroidManifest.xml"
+    with ZipFile(source) as resources:
+        manifest.write_bytes(resources.read(manifest.name))
+        subprocess.run([
+            args.java, "--class-path", args.patcher,
+            Path(__file__).with_name("FairphoneDiagnosticsManifest.java"), manifest,
+        ], check=True)
+        output = work / "fairphone-resources.zip"
+        with ZipFile(output, "w", compression=ZIP_DEFLATED, compresslevel=6) as patched:
+            for info in resources.infolist():
+                if info.filename == manifest.name:
+                    patched.writestr(info, manifest.read_bytes())
+                else:
+                    with resources.open(info) as original, patched.open(info, "w") as target:
+                        shutil.copyfileobj(original, target)
+    return output
 
 
 def build(args):
@@ -38,9 +78,16 @@ def build(args):
         subprocess.run([
             args.java, "-jar", args.apktool, "d", "-r", "--no-assets", "-o", decoded, input_apk,
         ], check=True)
-        compile_looks(decoded, args.java, args.d8, args.android_jar, args.apktool)
+        extra_sources = sorted(FAIRPHONE_SOURCES.glob("*.java")) if args.fairphone else ()
+        compile_looks(decoded, args.java, args.d8, args.android_jar, args.apktool,
+                      extra_sources=extra_sources)
         patch_recipe_capture(decoded)
         patch_capture_options(decoded)
+        if args.fairphone:
+            patch_fairphone(decoded, args.version)
+            with original.open(RESOURCES) as resources:
+                fairphone_resources = add_fairphone_diagnostics_launcher(args, resources, work)
+            fairphone_patch_code, fairphone_patch_dex = compile_fairphone_resource_patch(args, work)
 
         for name, source in UPDATED_DEXES.items():
             subprocess.run([
@@ -52,23 +99,41 @@ def build(args):
             for info in original.infolist():
                 if info.filename == MANIFEST:
                     manifest = original.read(info).decode("utf-8")
-                    manifest = re.sub(r"(?m)^Name: .+?\r?$", "Name: Pixel Camera with Fuji Recipes\r", manifest)
+                    name = "Pixel Camera with Fuji Recipes"
+                    if args.fairphone:
+                        name += " (Fairphone 4 and 5 preview)"
+                    manifest = re.sub(r"(?m)^Name: .+?\r?$", f"Name: {name}\r", manifest)
                     manifest = re.sub(r"(?m)^Version: .+?\r?$", f"Version: {args.version}\r", manifest)
                     manifest = re.sub(r"(?m)^Source: .+?\r?$",
                                       "Source: https://github.com/petebaker17/Pixel-Camera\r", manifest)
                     result.writestr(info, manifest)
                 elif info.filename.startswith(PAYLOAD) and info.filename[len(PAYLOAD):] in UPDATED_DEXES:
                     result.write(work / info.filename[len(PAYLOAD):], info.filename)
+                elif args.fairphone and info.filename == RESOURCES:
+                    result.write(fairphone_resources, RESOURCES)
+                elif args.fairphone and info.filename == PATCH_DEX:
+                    result.write(fairphone_patch_dex, PATCH_DEX)
+                elif args.fairphone and info.filename.startswith(PATCH_CLASSES) and info.filename.endswith(".class"):
+                    # The recompiled patch gets a fresh set of companion classes.
+                    continue
                 else:
                     with original.open(info) as source, result.open(info, "w") as target:
                         shutil.copyfileobj(source, target)
+            if args.fairphone:
+                with ZipFile(fairphone_patch_code) as compiled:
+                    for name in compiled.namelist():
+                        if name.startswith(PATCH_CLASSES) and name.endswith(".class"):
+                            result.writestr(name, compiled.read(name))
+                result.writestr(PAYLOAD + "fairphone-optional-aion", "")
         # Smali assembly accepts incompatible register types at branch joins.
         # Check the camera paths we patch before handing the bundle to Morphe.
         audited_classes = [
             "mtm", "mwt", "rrw", "osr", "qco", "ppc", "qow", "ksv", "ndu", "noj", "jbw", "aais",
-            "vgd", "joe", "jek", "eah", "fvt", "mg", "aenb", "tn", "vac", "kle", "iio", "qsz", "xct",
-            "mus", "kzq",
+            "vgd", "ufz", "jek", "eah", "fvt", "mg", "aenb", "tn", "vac", "kle", "iio", "qsz", "xct",
+            "mus", "lxm", "msb", "qtv",
         ]
+        if args.fairphone:
+            audited_classes += ["mvu", "pjc", "com/google/android/apps/camera/app/CameraApp"]
         subprocess.run([
             args.java, "--class-path", args.patcher, Path(__file__).with_name("CheckCameraDex.java"),
             result_path, *(f"L{name};" for name in audited_classes),
@@ -81,9 +146,15 @@ def main():
     for name in ("upstream", "java", "apktool", "d8", "android-jar", "patcher", "output"):
         parser.add_argument("--" + name, required=True, type=lambda value: Path(value).resolve())
     parser.add_argument("--version", default="1.1.6", help="Version recorded in the Morphe bundle")
+    parser.add_argument("--fairphone", "--fairphone-5", action="store_true",
+                        help="Build the experimental Fairphone 4 and 5 bundle")
+    parser.add_argument("--kotlin-lib", type=lambda value: Path(value).resolve(),
+                        help="Kotlin 2.4 compiler lib directory for the Fairphone bundle")
     args = parser.parse_args()
     if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", args.version):
         parser.error("--version must be in major.minor.patch form")
+    if args.fairphone and args.kotlin_lib is None:
+        parser.error("--fairphone requires --kotlin-lib")
     build(args)
 
 

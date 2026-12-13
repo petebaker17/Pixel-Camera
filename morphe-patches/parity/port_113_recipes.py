@@ -164,17 +164,24 @@ def patch_fairphone_stream_limits(decoded):
         "    iput p1, p0, Lmus;->b:I"
     ), signature)
 
-    # Select the stock AVC profile for SDR. The downstream HDR branch in
-    # Lufz.eR still selects HEVC where the format requires it.
-    replace_once(decoded / "smali/joe.smali", "    .locals 7", (
-        "    .locals 7\n\n"
-        f"    invoke-static {{}}, {COMPATIBILITY}->preferAvc()Z\n"
-        "    move-result v0\n"
-        "    if-eqz v0, :stock_codec_preference\n\n"
-        "    const/4 v0, 0x2\n"
-        "    return v0\n\n"
-        "    :stock_codec_preference"
-    ), ".method public final a()I")
+    # Consecutive FP4 low-light results arrive about 100.5 ms apart. Keep
+    # Google's motion calculation active at the camera's advertised cadence.
+    frame_window = "    const-wide/32 v7, -0x5f5e0ff"
+    replace_once(decoded / "smali/qtv.smali", frame_window, frame_window + (
+        f"\n\n    invoke-static {{v7, v8}}, {COMPATIBILITY}->previousFrameOffsetNanos(J)J\n"
+        "    move-result-wide v7"
+    ), ".method public final declared-synchronized b(Lqsz;)F")
+
+    # Prefer the camera's advertised SDR codec for video profiles where the
+    # app would otherwise replace AVC with HEVC. Keep the stock HDR path.
+    bitrate = "    :goto_0\n    iget p3, p1, Luxk;->g:I"
+    replace_once(decoded / "smali/ufz.smali", bitrate, (
+        "    :goto_0\n"
+        "    iget v0, p1, Luxk;->h:I\n"
+        f"    invoke-static {{p2, v0, p7}}, {COMPATIBILITY}->videoEncoder(IIZ)I\n"
+        "    move-result p2\n\n"
+        "    iget p3, p1, Luxk;->g:I"
+    ), ".method public static eR(Luwu;Lvkq;ILuws;Lymt;Lymt;ZZ)Lymt;")
 
 
 def patch_slow_motion_profile(decoded):
@@ -326,22 +333,27 @@ def patch_camera_topology(decoded):
         "    :camera_id_selected"
     ), ".method public final e(Lvky;)Lvkq;")
 
-    # Feed hardware-derived optical stops into the stock preset and slider
-    # UI. The regular slider range and any explicit zoom preset stay available.
+    # Fairphone lenses use Camera2's optical stops. The stock slider still
+    # supplies the full digital zoom range.
     zoom_presets = "    iget-object v5, v0, Lkle;->F:Ljava/lang/String;"
     replace_once(primary / "kle.smali", zoom_presets, zoom_presets + (
-        "\n\n    if-nez v5, :zoom_stops_ready\n"
-        "    iget-object v5, v0, Lkle;->m:Luvs;\n"
-        "    invoke-interface {v5}, Luvs;->d()Ljava/lang/Object;\n"
-        "    move-result-object v5\n"
-        "    check-cast v5, Ljvp;\n"
-        "    iget-object v5, v5, Ljvp;->a:Lphq;\n"
-        "    invoke-virtual {v5}, Lvkz;->k()Lvkq;\n"
-        "    move-result-object v5\n"
-        "    if-eqz v5, :zoom_stops_ready\n"
-        "    iget-object v5, v5, Lvkq;->a:Ljava/lang/String;\n"
-        f"    invoke-static {{v5}}, {COMPATIBILITY}->opticalZoomStops(Ljava/lang/String;)Ljava/lang/String;\n"
-        "    move-result-object v5\n"
+        f"\n\n    invoke-static {{}}, {COMPATIBILITY}->useOpticalZoomStops()Z\n"
+        "    move-result v12\n"
+        "    if-eqz v12, :zoom_stops_ready\n"
+        "    iget-object v12, v0, Lkle;->m:Luvs;\n"
+        "    invoke-interface {v12}, Luvs;->d()Ljava/lang/Object;\n"
+        "    move-result-object v12\n"
+        "    check-cast v12, Ljvp;\n"
+        "    if-eqz v12, :zoom_stops_ready\n"
+        "    iget-object v12, v12, Ljvp;->a:Lphq;\n"
+        "    invoke-virtual {v12}, Lvkz;->k()Lvkq;\n"
+        "    move-result-object v12\n"
+        "    if-eqz v12, :zoom_stops_ready\n"
+        "    iget-object v12, v12, Lvkq;->a:Ljava/lang/String;\n"
+        f"    invoke-static {{v12}}, {COMPATIBILITY}->opticalZoomStops(Ljava/lang/String;)Ljava/lang/String;\n"
+        "    move-result-object v12\n"
+        "    if-eqz v12, :zoom_stops_ready\n"
+        "    move-object v5, v12\n"
         "    :zoom_stops_ready"
     ), ".method public final f(Lkou;)V")
 
@@ -399,16 +411,27 @@ def patch_optional_pixel_paths(decoded):
         "    move-result-object p0"
     ), ".method public final b()Ljava/lang/String;")
 
-    # Face retouching initializes an AION handle before it receives an image.
-    # Use its existing disabled implementation when the vendor backend is absent.
-    retouch_gate = "    if-nez v0, :cond_1\n\n    new-instance p0, Llye;"
-    replace_once(primary / "kzq.smali", retouch_gate, (
-        "    if-eqz v0, :face_retouch_disabled\n\n"
-        f"    invoke-static {{}}, {COMPATIBILITY}->useFaceRetouching()Z\n"
-        "    move-result v0\n"
-        "    if-nez v0, :cond_1\n\n"
-        "    :face_retouch_disabled\n"
-        "    new-instance p0, Llye;"
+    # The native FaceBeautification constructor has a basic retouch path.
+    # Bits 0x2 and 0x4 select the AION-dependent deblur and widening backend.
+    features = "    iput p4, p0, Llxm;->b:I"
+    replace_once(decoded / "smali_classes2/lxm.smali", features, (
+        f"    invoke-static {{p4}}, {COMPATIBILITY}->faceRetouchFeatures(I)I\n"
+        "    move-result p4\n\n" + features
+    ), ".method public constructor <init>(Lvop;Lpju;Ljava/util/concurrent/Executor;ILksv;)V")
+
+    # Pixel Camera's existing OIS v2 implementation consumes OisSample[].
+    # Select it per rear camera where the standard key is advertised.
+    facing = "    invoke-interface {v0}, Lvkn;->m()Lvky;"
+    replace_once(primary / "msb.smali", facing, (
+        "    invoke-interface {v0}, Lvkn;->k()Lvkq;\n"
+        "    move-result-object v1\n"
+        "    if-eqz v1, :stock_ois_version\n"
+        "    iget-object v1, v1, Lvkq;->a:Ljava/lang/String;\n"
+        f"    invoke-static {{v1}}, {COMPATIBILITY}->oisVersion(Ljava/lang/String;)Ljava/lang/Integer;\n"
+        "    move-result-object v1\n"
+        "    if-eqz v1, :stock_ois_version\n"
+        "    return-object v1\n\n"
+        "    :stock_ois_version\n" + facing
     ), ".method public final synthetic a()Ljava/lang/Object;")
 
 
@@ -544,7 +567,7 @@ def patch_recipe_capture(decoded):
             raise ValueError(f"{caller.name} calls non-public FujiCapture methods: {sorted(inaccessible)}")
 
 
-def compile_looks(decoded, java, d8, android_jar, apktool, javac=None):
+def compile_looks(decoded, java, d8, android_jar, apktool, javac=None, extra_sources=()):
     # Keep Java as the editable source of truth while the 11.1 build continues
     # to consume its existing smali. The helper stub never enters the APK.
     if javac is None:
@@ -567,7 +590,7 @@ def compile_looks(decoded, java, d8, android_jar, apktool, javac=None):
         subprocess.run([
             *javac, "-source", "17", "-target", "17", "-classpath", android_jar, "-d", classes, stub,
             sources / "TomteLutActivity.java", sources / "TomteLutManager.java",
-            *sorted((sources / "recipes").glob("*.java")),
+            *sorted((sources / "recipes").glob("*.java")), *extra_sources,
         ], check=True)
         package = classes / HELPER_PACKAGE
         dex = work / "dex"

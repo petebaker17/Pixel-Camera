@@ -1,0 +1,270 @@
+"""Enable Fairphone 4 and 5 trials on the existing Pixel Camera 11.3 build."""
+
+from pathlib import Path
+
+from port_113_features import HELPER, HELPER_PACKAGE, replace_once
+
+
+FAIRPHONE_SOURCES = Path(__file__).resolve().parents[2] / "java_patches" / "fairphone"
+FAIRPHONE = f"L{HELPER_PACKAGE}/FairphoneCompatibility;"
+CAMERA_REQUEST_KEY = "Landroid/hardware/camera2/CaptureRequest$Key;"
+GCAM_INIT_PARAMS = "Lcom/google/googlex/gcam/InitParams;"
+GCAM_METADATA = "Lcom/google/googlex/gcam/StaticMetadata;"
+GCAM_METADATA_VECTOR = "Lcom/google/googlex/gcam/StaticMetadataVector;"
+ADDITIONAL_RESULTS = (
+    "    sget-object p0, Landroid/hardware/camera2/CaptureRequest;"
+    f"->LOGICAL_MULTI_CAMERA_ADDITIONAL_RESULTS:{CAMERA_REQUEST_KEY}"
+)
+GET_ADDITIONAL_RESULTS = (
+    f"    invoke-static {{}}, {HELPER}->getAdditionalCameraResultsKey(){CAMERA_REQUEST_KEY}\n"
+    "\n    move-result-object p0"
+)
+
+
+def patch_fairphone(decoded, preview_version):
+    primary = decoded / "smali"
+    secondary = decoded / "smali_classes2"
+    camera_app = primary / "com/google/android/apps/camera/app/CameraApp.smali"
+    application_start = "    move-object/from16 v0, p0\n\n"
+    replace_once(camera_app, application_start, application_start + (
+        f"    invoke-static {{v0}}, {FAIRPHONE}->initializeDiagnostics(Landroid/content/Context;)Z\n"
+        "    move-result v1\n"
+        "    if-eqz v1, :camera_application_start\n\n"
+        "    invoke-super {v0}, Loaa;->onCreate()V\n"
+        "    return-void\n\n"
+        "    :camera_application_start\n"
+    ), ".method public final onCreate()V")
+    diagnostics = decoded / "smali_classes3" / HELPER_PACKAGE / "FairphoneDiagnosticsActivity.smali"
+    source = diagnostics.read_text(encoding="utf-8")
+    # javac can inline the compile-time version field into the report builder.
+    marker = "__FAIRPHONE_PREVIEW_VERSION__"
+    if marker not in source:
+        raise ValueError("Missing Fairphone diagnostics version marker")
+    diagnostics.write_text(source.replace(marker, preview_version), encoding="utf-8")
+    activity = primary / "ihv.smali"
+    # The stock feature gate otherwise calls finish(). Leave the original
+    # device identity intact for the rest of Google Camera's pipeline.
+    gate = '    const-string v1, "com.google.android.feature.PIXEL_2019_EXPERIENCE"'
+    replace_once(activity, gate, (
+        f"    invoke-static {{}}, {FAIRPHONE}->allowLaunch()Z\n"
+        "\n    move-result v1\n"
+        "\n    if-nez v1, :cond_0\n\n" + gate
+    ), ".method protected onCreate(Landroid/os/Bundle;)V")
+
+    # Record the stream formats that the phone exposes to this app. This hooks
+    # the read that Camera already performs, without opening a second camera.
+    get_metadata = (
+        "    invoke-virtual {v2, p1}, Landroid/hardware/camera2/CameraManager;"
+        "->getCameraCharacteristics(Ljava/lang/String;)Landroid/hardware/camera2/CameraCharacteristics;"
+        "\n\n    move-result-object v2"
+    )
+    replace_once(primary / "aenb.smali", get_metadata, get_metadata + (
+        f"\n\n    invoke-static {{v2, p1}}, {FAIRPHONE}->logCamera("
+        "Landroid/hardware/camera2/CameraCharacteristics;Ljava/lang/String;)V"
+    ))
+
+    # The optional API 37 request key doesn't exist on Android 15. Use the
+    # upstream helper's version guard and skip this request on Fairphone.
+    helper = decoded / "smali_classes3" / HELPER_PACKAGE / "TomteInitHelper.smali"
+    sdk_check = "    sget v0, Landroid/os/Build$VERSION;->SDK_INT:I"
+    replace_once(helper, sdk_check, (
+        f"    invoke-static {{}}, {FAIRPHONE}->isSupportedDevice()Z\n"
+        "\n    move-result v0\n"
+        "\n    if-nez v0, :cond_0\n\n" + sdk_check
+    ), f".method public static getAdditionalCameraResultsKey(){CAMERA_REQUEST_KEY}")
+    replace_once(secondary / "ioz.smali", ADDITIONAL_RESULTS, GET_ADDITIONAL_RESULTS + (
+        "\n\n    if-nez p0, :additional_results_available\n"
+        "\n    invoke-static {}, Ljava/util/Collections;->emptyList()Ljava/util/List;\n"
+        "\n    move-result-object p0\n"
+        "\n    invoke-static {p0}, Lnoj;->P(Ljava/util/List;)Lpjn;\n"
+        "\n    move-result-object p0\n"
+        "\n    goto :goto_0\n"
+        "\n    :additional_results_available"
+    ))
+    replace_once(secondary / "ino.smali", ADDITIONAL_RESULTS, GET_ADDITIONAL_RESULTS + (
+        "\n\n    if-eqz p0, :cond_4"
+    ))
+
+    # Keep the existing software capture path available without requesting a
+    # Google TPU delegate on a phone without the Tensor accelerator.
+    delegate_gate = "    if-eqz v27, :cond_2d"
+    replace_once(primary / "mvu.smali", delegate_gate, delegate_gate + (
+        f"\n\n    invoke-static {{}}, {FAIRPHONE}->isSupportedDevice()Z\n"
+        "\n    move-result v1\n"
+        "\n    if-nez v1, :cond_2d"
+    ))
+
+    allow_fairphone_tuning_fallback(primary / "pjc.smali")
+    select_fairphone_cpu_processing(primary)
+    guard_android_framework_calls(secondary)
+    diagnose_native_camera_creation(primary / "mvu.smali")
+
+
+def allow_fairphone_tuning_fallback(init):
+    # Stock enables this for selected build modes. Allow libgcam's own unknown
+    # device path for the Fairphone profile while retaining its camera metadata.
+    set_flag = (
+        "    iget-wide v4, v0, " + GCAM_INIT_PARAMS + "->a:J\n\n"
+        "    invoke-static {v4, v5, v0, p3}, Lcom/google/googlex/gcam/GcamModuleJNI;"
+        f"->InitParams_allow_unknown_devices_set(J{GCAM_INIT_PARAMS}Z)V"
+    )
+    replace_once(init, set_flag, (
+        f"    invoke-static {{}}, {FAIRPHONE}->isSupportedDevice()Z\n"
+        "    move-result v4\n"
+        "    if-eqz v4, :stock_unknown_tuning_policy\n"
+        "    const/4 p3, 0x1\n\n"
+        "    :stock_unknown_tuning_policy\n" + set_flag
+    ), ".method public constructor <init>(Lmus;Ljava/io/File;Lksp;Lvop;)V")
+
+
+def select_fairphone_cpu_processing(primary):
+    # The stock initializer already has a CPU finish branch. Select it on
+    # Fairphone before deciding whether to run merge and finish concurrently.
+    finish_choice = (
+        "    invoke-virtual {p1}, Lmus;->a()Z\n\n"
+        "    move-result p3\n\n"
+        "    if-eqz p3, :cond_1"
+    )
+    replace_once(primary / "pjc.smali", finish_choice, (
+        f"    invoke-static {{}}, {FAIRPHONE}->isSupportedDevice()Z\n"
+        "    move-result p3\n"
+        "    if-nez p3, :cond_3\n\n" + finish_choice
+    ), ".method public constructor <init>(Lmus;Ljava/io/File;Lksp;Lvop;)V")
+
+    # Keep the existing CPU merge enum available for selecting its native ID.
+    processor = primary / "aaed.smali"
+    field = ".field public static final a:Laaed;"
+    replace_once(processor, field, field + "\n\n.field public static final cpu:Laaed;")
+    cpu = (
+        '    const-string v1, "kSpatialMergeCpu"\n\n'
+        "    invoke-direct {v0, v1}, Laaed;-><init>(Ljava/lang/String;)V"
+    )
+    replace_once(processor, cpu, cpu + "\n\n    sput-object v0, Laaed;->cpu:Laaed;", ".method static constructor <clinit>()V")
+
+    merge_choice = (
+        "    sget-object v1, Laaed;->a:Laaed;\n\n"
+        "    move-object v2, v0\n\n"
+        f"    check-cast v2, {GCAM_INIT_PARAMS}"
+    )
+    replace_once(primary / "mvu.smali", merge_choice, (
+        f"    invoke-static {{}}, {FAIRPHONE}->isSupportedDevice()Z\n"
+        "    move-result v1\n"
+        "    if-eqz v1, :stock_merge_processor\n"
+        "    sget-object v1, Laaed;->cpu:Laaed;\n"
+        "    goto :merge_processor_selected\n\n"
+        "    :stock_merge_processor\n"
+        "    sget-object v1, Laaed;->a:Laaed;\n\n"
+        "    :merge_processor_selected\n"
+        "    move-object v2, v0\n\n"
+        f"    check-cast v2, {GCAM_INIT_PARAMS}"
+    ), ".method public final synthetic a()Ljava/lang/Object;")
+
+
+def diagnose_native_camera_creation(startup):
+    create = (
+        "    invoke-static/range {v14 .. v19}, Lcom/google/googlex/gcam/GcamModuleJNI;"
+        f"->Gcam_Create(JLcom/google/googlex/gcam/InitParams;J{GCAM_METADATA_VECTOR})J"
+    )
+    # v19 is the metadata vector. Log the exact native inputs instead of
+    # inferring them from the Camera2 discovery log alone.
+    replace_once(startup, create, (
+        f"    invoke-static/range {{v19 .. v19}}, Lmvu;->logFairphoneGcamMetadata({GCAM_METADATA_VECTOR})J\n"
+        "    move-result-wide v22\n\n"
+        + create
+    ))
+    ready = "    new-instance v7, Lcom/google/googlex/gcam/Gcam;"
+    replace_once(startup, ready, (
+        f"    invoke-static/range {{v22 .. v23}}, {FAIRPHONE}->gcamCreated(J)V\n\n"
+        + ready
+    ), ".method public final synthetic a()Ljava/lang/Object;")
+    replace_once(startup, "    const/4 v7, 0x0\n\n    goto :goto_15\n\n    :cond_30", (
+        f"    invoke-static/range {{v22 .. v23}}, {FAIRPHONE}->gcamCreationFailed(J)Ljava/lang/IllegalStateException;\n"
+        "\n    move-result-object v0\n"
+        "\n    throw v0\n\n    :cond_30"
+    ))
+    with startup.open("a", encoding="utf-8") as out:
+        out.write(f"""
+.method private static logFairphoneGcamMetadata({GCAM_METADATA_VECTOR})J
+    .locals 6
+
+    invoke-virtual {{p0}}, {GCAM_METADATA_VECTOR}->a()J
+    move-result-wide v0
+    invoke-static {{}}, {FAIRPHONE}->isSupportedDevice()Z
+    move-result v2
+    if-eqz v2, :done
+
+    invoke-static {{v0, v1}}, {FAIRPHONE}->logGcamMetadataCount(J)V
+    const/4 v2, 0x0
+
+    :next_sensor
+    int-to-long v3, v2
+    cmp-long v5, v3, v0
+    if-gez v5, :done
+
+    invoke-virtual {{p0, v2}}, {GCAM_METADATA_VECTOR}->b(I){GCAM_METADATA}
+    move-result-object v3
+    invoke-virtual {{v3}}, {GCAM_METADATA}->g()Laaew;
+    move-result-object v4
+    invoke-virtual {{v3}}, {GCAM_METADATA}->e()Laaeg;
+    move-result-object v5
+    invoke-static {{v4}}, Ljava/lang/String;->valueOf(Ljava/lang/Object;)Ljava/lang/String;
+    move-result-object v4
+    invoke-static {{v5}}, Ljava/lang/String;->valueOf(Ljava/lang/Object;)Ljava/lang/String;
+    move-result-object v5
+    invoke-static {{v2, v4, v5}}, {FAIRPHONE}->logGcamSensor(ILjava/lang/String;Ljava/lang/String;)V
+
+    add-int/lit8 v2, v2, 0x1
+    goto :next_sensor
+
+    :done
+    return-wide v0
+.end method
+""")
+
+
+def guard_android_framework_calls(secondary):
+    # RecyclerView compares full SDK versions. On Android 15, derive the same
+    # major-version value from SDK_INT because SDK_INT_FULL was added in API 36.
+    sdk_full = "    sget v0, Landroid/os/Build$VERSION;->SDK_INT_FULL:I"
+    replace_once(secondary / "li.smali", "    .locals 1\n\n" + sdk_full, (
+        "    .locals 2\n\n"
+        "    sget v0, Landroid/os/Build$VERSION;->SDK_INT:I\n"
+        "    const/16 v1, 0x24\n"
+        "    if-lt v0, v1, :legacy_sdk\n\n"
+        + sdk_full + "\n"
+        "    return v0\n\n"
+        "    :legacy_sdk\n"
+        "    const v1, 100000\n"
+        "    mul-int/2addr v0, v1"
+    ), ".method public static a()I")
+
+    # SettingsLib can use its standard styling on Android versions without
+    # the Expressive framework flag and full SDK field.
+    expressive_locals = "    .locals 7"
+    replace_once(secondary / "hmc.smali", expressive_locals, expressive_locals + (
+        "\n\n    sget v0, Landroid/os/Build$VERSION;->SDK_INT:I\n"
+        "    const/16 v1, 0x24\n"
+        "    if-ge v0, v1, :expressive_available\n"
+        "    const/4 v0, 0x0\n"
+        "    return v0\n\n"
+        "    :expressive_available"
+    ), ".method public static final a(Landroid/content/Context;)Z")
+
+    # Keep the original multi-resolution reader constructor on older Android.
+    reader_gate = "    if-eqz p4, :cond_0"
+    replace_once(secondary / "vkf.smali", reader_gate, (
+        "    sget v0, Landroid/os/Build$VERSION;->SDK_INT:I\n"
+        "    const/16 v1, 0x24\n"
+        "    if-lt v0, v1, :cond_0\n\n" + reader_gate
+    ), ".method public constructor <init>(Ljava/util/Collection;IILjava/lang/Long;Lvsk;)V")
+
+    # The viewfinder jank monitor calls API 36-only SurfaceControl methods.
+    # Disabling its flag also leaves the monitor's callbacks unregistered.
+    monitor_flag = "    iput-boolean p8, p0, Lszo;->c:Z"
+    replace_once(secondary / "szo.smali", monitor_flag, (
+        "    sget v0, Landroid/os/Build$VERSION;->SDK_INT:I\n"
+        "    const/16 v1, 0x24\n"
+        "    if-ge v0, v1, :jank_monitor_available\n"
+        "    const/4 p8, 0x0\n\n"
+        "    :jank_monitor_available\n" + monitor_flag
+    ), ".method public constructor <init>(Lxel;Lvbr;Landroid/view/SurfaceView;ZILandroid/util/Size;Luul;ZLjava/util/function/Consumer;)V")

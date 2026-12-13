@@ -4,6 +4,10 @@ import android.graphics.ImageFormat;
 import android.hardware.camera2.CameraAccessException;
 import android.hardware.camera2.CameraCharacteristics;
 import android.hardware.camera2.CameraManager;
+import android.hardware.camera2.CameraMetadata;
+import android.hardware.camera2.CaptureRequest;
+import android.hardware.camera2.CaptureResult;
+import android.media.MediaRecorder;
 import android.os.Build;
 import android.os.SystemClock;
 import android.util.Log;
@@ -12,7 +16,7 @@ import android.util.SizeF;
 import android.window.BackEvent;
 
 import java.util.Arrays;
-import java.util.Set;
+import java.util.NavigableSet;
 import java.util.StringJoiner;
 import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
@@ -33,8 +37,12 @@ public final class CameraCompatibility {
 
     private CameraCompatibility() {}
 
-    public static boolean preferAvc() {
-        return FAIRPHONE_4;
+    public static int videoEncoder(int preferred, int cameraProfile, boolean hdr) {
+        if (FAIRPHONE_4 && !hdr && preferred == MediaRecorder.VideoEncoder.HEVC
+                && cameraProfile == MediaRecorder.VideoEncoder.H264) {
+            return cameraProfile;
+        }
+        return preferred;
     }
 
     public static int imageReaderCapacity(int format, int requested) {
@@ -51,6 +59,12 @@ public final class CameraCompatibility {
                 : requested;
     }
 
+    public static long previousFrameOffsetNanos(long stock) {
+        // FP4 low-light preview reports an 8–30 fps range. Include one 8 fps
+        // interval plus scheduling tolerance in the stock motion estimator.
+        return FAIRPHONE_4 ? Math.min(stock, -130_000_000L) : stock;
+    }
+
     public static long backFrameTime(BackEvent event) {
         return Build.VERSION.SDK_INT >= 36 ? event.getFrameTimeMillis() : SystemClock.uptimeMillis();
     }
@@ -58,16 +72,39 @@ public final class CameraCompatibility {
     public static boolean rejectCameraFlag(String flag) {
         if (!FAIRPHONE_4) return false;
         if ("camera.eis_tr_supported".equals(flag)) return !useEisRegion();
-        // The FP4 reports standard Camera2 metadata. Pixel OIS v4 and the
-        // HEVC Motion Photo function encoder require separate vendor support.
+        // FP4 picks its OIS version per camera. Vesper's deblur and eye
+        // widening instantiate the AION-dependent backend in 11.3.
         return "ois_api_supported".equals(flag) || "camera.mts_func_encoder".equals(flag)
-                || "camera.enable_vesper".equals(flag) || "camera.enable_lvesper".equals(flag)
-                || "camera.enable_mvesper".equals(flag) || "camera.adaptive_vesper".equals(flag)
+                || "camera.vesper_debl".equals(flag) || "camera.vesper_ew".equals(flag)
+                || "camera.enable_lvesper".equals(flag) || "camera.enable_mvesper".equals(flag)
+                || "camera.adaptive_vesper".equals(flag)
                 || "camera.adaptive_age_vesper".equals(flag) || "camera.adaptive_linear_vesper".equals(flag);
     }
 
-    public static boolean useFaceRetouching() {
-        return !FAIRPHONE_4;
+    public static int faceRetouchFeatures(int features) {
+        return FAIRPHONE_4 ? features & ~0x6 : features;
+    }
+
+    public static Integer oisVersion(String id) {
+        if (!FAIRPHONE_4) return null;
+        CameraCharacteristics info = camera(id);
+        if (info == null || !Integer.valueOf(CameraCharacteristics.LENS_FACING_BACK)
+                .equals(info.get(CameraCharacteristics.LENS_FACING))) return -1;
+        try {
+            int[] modes = info.get(CameraCharacteristics.STATISTICS_INFO_AVAILABLE_OIS_DATA_MODES);
+            var requests = info.getAvailableCaptureRequestKeys();
+            var results = info.getAvailableCaptureResultKeys();
+            if (modes != null && requests != null && results != null
+                    && requests.contains(CaptureRequest.STATISTICS_OIS_DATA_MODE)
+                    && results.contains(CaptureResult.STATISTICS_OIS_SAMPLES)) {
+                for (int mode : modes) {
+                    if (mode == CameraMetadata.STATISTICS_OIS_DATA_MODE_ON) return 2;
+                }
+            }
+        } catch (RuntimeException e) {
+            Log.w(TAG, "Could not read Camera2 OIS capabilities for " + id, e);
+        }
+        return -1;
     }
 
     public static String motionVideoMime(String selected) {
@@ -105,12 +142,13 @@ public final class CameraCompatibility {
         if (cameras == null || selected == null) return id;
         try {
             String[] ids = cameras.getCameraIdList();
-            if (Arrays.asList(ids).contains(id)) return id;
+            if (Arrays.asList(ids).contains(id) && readCamera(cameras, id) != null) return id;
             String best = id;
             double distance = Double.POSITIVE_INFINITY;
             double reference = focalRatio(selected);
             for (String candidate : ids) {
-                CameraCharacteristics info = camera(candidate);
+                if (candidate.equals(id)) continue;
+                CameraCharacteristics info = readCamera(cameras, candidate);
                 if (info == null || !sameFacing(selected, info)) continue;
                 double ratio = focalRatio(info);
                 double difference = Double.isFinite(reference) && Double.isFinite(ratio)
@@ -127,14 +165,18 @@ public final class CameraCompatibility {
         }
     }
 
+    public static boolean useOpticalZoomStops() {
+        return FAIRPHONE;
+    }
+
     public static String opticalZoomStops(String id) {
-        if (!FAIRPHONE) return null;
+        if (!useOpticalZoomStops()) return null;
         CameraCharacteristics logical = camera(id);
         if (logical == null) return null;
         Range<Float> range = logical.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE);
         if (range == null) return "1.0";
         double reference = focalRatio(logical);
-        Set<Float> stops = new TreeSet<>();
+        NavigableSet<Float> stops = new TreeSet<>();
         stops.add(range.clamp(1f));
         if (Double.isFinite(reference)) {
             for (String physicalId : logical.getPhysicalCameraIds()) {
@@ -145,6 +187,11 @@ public final class CameraCompatibility {
                         || ratio > range.getUpper() + 0.05f || Math.abs(ratio - 1f) < 0.1f) continue;
                 stops.add(range.clamp(Math.round(ratio * 10f) / 10f));
             }
+        }
+        if (stops.first() >= 1f && range.getLower() < 0.95f) {
+            // The HAL can support zooming out even when its physical IDs
+            // or focal lengths are unavailable to the app.
+            stops.add(range.clamp(Math.round(range.getLower() * 10f) / 10f));
         }
         StringJoiner presets = new StringJoiner(",");
         for (float ratio : stops) presets.add(Float.toString(ratio));
@@ -177,9 +224,13 @@ public final class CameraCompatibility {
         CameraCharacteristics info = CAMERAS.get(id);
         CameraManager cameras = manager;
         if (info != null || cameras == null) return info;
+        return readCamera(cameras, id);
+    }
+
+    private static CameraCharacteristics readCamera(CameraManager cameras, String id) {
         try {
-            info = cameras.getCameraCharacteristics(id);
-            CAMERAS.putIfAbsent(id, info);
+            CameraCharacteristics info = cameras.getCameraCharacteristics(id);
+            recordCamera(cameras, id, info);
             return info;
         } catch (CameraAccessException | RuntimeException ignored) {
             return null;

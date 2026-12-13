@@ -6,15 +6,21 @@ import com.reandroid.json.JSONArray
 import com.reandroid.json.JSONObject
 import java.io.File
 import java.io.InputStream
+import java.io.RandomAccessFile
 import java.security.MessageDigest
 import java.util.zip.ZipInputStream
 
 private const val stockPackage = "com.google.android.GoogleCamera"
 private const val looksLibrary = "lib/arm64-v8a/libpropatcher.so"
+private const val startupLibrary = "lib/arm64-v8a/libgcastartup.so"
+private const val optionalAionResource = "fairphone-optional-aion"
 
 private fun resource(path: String): InputStream =
     object {}.javaClass.classLoader.getResourceAsStream("camera-11.3/$path")
         ?: throw PatchException("Missing Camera 11.3 patch resource $path")
+
+private fun hasOptionalAion(): Boolean =
+    object {}.javaClass.classLoader.getResourceAsStream("camera-11.3/$optionalAionResource")?.use { true } ?: false
 
 private fun digest(file: File): String {
     val sha = MessageDigest.getInstance("SHA-256")
@@ -27,6 +33,26 @@ private fun digest(file: File): String {
         }
     }
     return sha.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
+}
+
+private fun allowMissingAionAtStartup(library: File) {
+    // 11.3 arm64, build ID 161e6b0761662560805cd94e575570a4.
+    // Gcam_Create initializes its AionContext with w1=required and x2=null.
+    // Select the constructor's optional path. Its validity flag still reflects
+    // whether the platform provider loaded, and its destructor respects that flag.
+    val expectedHash = "58629f5dbb2af0073f5257f75723c9d8e06c4907d4abb22ea03dad26e2b055f3"
+    if (library.length() != 201399872L || digest(library) != expectedHash) {
+        throw PatchException("Unexpected $startupLibrary. Select the complete stock Camera 11.3 APKM.")
+    }
+    val requiredArgumentOffset = 0x32a4f0cL
+    RandomAccessFile(library, "rw").use { binary ->
+        binary.seek(requiredArgumentOffset)
+        if (binary.readInt() != 0x21008052) {
+            throw PatchException("Unexpected AION startup instruction in $startupLibrary.")
+        }
+        binary.seek(requiredArgumentOffset)
+        binary.writeInt(0x01008052) // AArch64 mov w1, #0, written in file byte order.
+    }
 }
 
 private fun unpackResourcesZip(apkRoot: File) {
@@ -81,7 +107,7 @@ val pixelCamera113Patch = rawResourcePatch(
         // Keep the input's stock, device-specific models. The patch only
         // requires the camera library and the Portrait models it selects.
         val required = listOf(
-            "lib/arm64-v8a/libgcastartup.so",
+            startupLibrary,
             "assets/1c33c30c31a74d99b66f54c22014a27a/1c33c30c31a74d99b66f54c22014a27a.uncompressed",
             "assets/midasnet_mobilenetv2_dptmqn_dec256_sep_082421_384_384_fp16_opt.tflite.uncompressed",
             "assets/portrait_matting_mask_1024_768.tflite.uncompressed",
@@ -95,6 +121,7 @@ val pixelCamera113Patch = rawResourcePatch(
             if (digest(file) != sha) throw PatchException("Unexpected $name. Select the supported Pixel Camera 11.3 APKM.")
             name to file
         }
+        if (hasOptionalAion()) allowMissingAionAtStartup(get(startupLibrary))
         val workspace = get("AndroidManifest.xml").parentFile
         val apkRoot = get("pinlist.meta").parentFile
         unpackResourcesZip(apkRoot)

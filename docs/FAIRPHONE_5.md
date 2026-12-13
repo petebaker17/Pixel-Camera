@@ -1,0 +1,63 @@
+# Pixel Camera 11.3 on Fairphone 4 and 5
+
+This preview uses the same Pixel Camera 11.3 base and Fuji Custom Looks as the Pixel release. It recognises Fairphone 4 and 5 from Android's manufacturer and device fields. On both phones the preview passes the launch check, skips the optional Android 17 multi-camera results request and avoids an attempt to use Google's TPU. It enables the native GCam fallback for devices without a tuning profile while retaining the phone's own sensor metadata. The CPU preview selects GCam's CPU merge and finish backends to test whether the engine can start on phones without the AION buffer library. Camera2 stream combinations, native photo processing and Looks rendering still need testing on each phone.
+
+On the Fairphone 4 running Android 15 (`FP4.QREL.15.20.0`), preview 1.1.14 reached the default tuning path for all four RAW camera entries. `Gcam_Create` still aborted when it could not load `lib_aion_buffer.so`. Capture remains blocked at native initialization on this build.
+
+The stock APKM's `split_startup_jni_split_module.apk` contains the exact `libgcastartup.so` from the Fairphone 4 crash (GNU build ID `161e6b0761662560805cd94e575570a4`). The native constructor calls AION initialization at `0x32a4f24` with the required flag set, independently of the merge and finish backend selection. Preview 1.1.16 checks the stock library's SHA-256 and changes that call to use the constructor's existing optional mode. On the FP4, `Gcam_Create` then returned a camera engine and Java reported an `IllegalArgumentException` during `Gcam_AllSensorIdsUnique` validation. Both rear physical sensors had been classified as `kRearRegular`.
+
+Preview 1.1.17 classifies the [FP4's physical Camera2 ID `2`](https://forum.fairphone.com/t/what-is-main-camera-id-3/83734) as `kRearUltrawide` in the converter used for static metadata, frame metadata and shot keys. The FP4 log confirms four distinct sensor roles and an engine that reaches Photo mode initialization. That build then hit an `IllegalAccessError` in the shared Fuji recipe integration. Preview 1.1.18 exposes the six helper methods called from outside the Custom Looks package and checks their access modifiers during the build.
+
+Preview 1.1.19 moves the recipe frame-limit check ahead of the stock branch that overwrites the method receiver. The first logs with a live preview also show two output queues requesting 93 and 71 buffers against a 64-slot limit. Preview 1.1.25 bounds the affected RAW10 and YUV queues and the corresponding zero-shutter-lag history, while retaining the stock post-shutter burst planners for HDR+ and Night Sight.
+
+Preview 1.1.19 gets past the burst planner and reaches viewfinder transaction setup. The FP4 log identifies a missing Pixel vendor tag for manual white balance factors. Preview 1.1.20 treats that tag as optional and skips the paired manual white balance requests when either key is absent. The bundle build also checks the edited startup and capture methods for register conflicts before writing the release file.
+
+Preview 1.1.20 reaches camera request setup. On the FP4, HDRnet was enabled while the vendor Hybrid AE request key was absent, leaving the viewfinder black. Preview 1.1.21 makes the HDRnet flag depend on that key and uses the standard auto-exposure preset when the enhanced preset is requested without it.
+
+Preview 1.1.21 starts the camera engine and receives frames on the FP4. The subsequent native crash comes from the OpenCL kernel cache warm-up. Preview 1.1.22 skips that background task on the FP4 and FP5, where the preview uses CPU merge and finish. It also uses the existing focal-length lookup when a logical camera reports its own ID in place of a physical camera ID.
+
+The [Wichaya 8.1 v1.5](https://www.celsoazevedo.com/files/android/google-camera/dev-wichaya/f/dl5/) and [Shamim 8.8 v19](https://www.celsoazevedo.com/files/android/google-camera/dev-shamim/f/dl60/) ports keep their AION loader inside their own native engines and look for the vendor library on the device. Pixel Camera 11.3 expects hundreds of additional native methods beyond the exports of either port. Shamim's engine can treat AION as optional for some components, which is a reference for investigating a fallback within 11.3.
+
+## Fairphone 4 log audit
+
+The startup traces and four longer device logs cover older preview builds through 1.1.24. The 1.1.26 build checks the patched 11.3 bytecode. Preview, file saving and image quality still need verification on the Fairphone itself.
+
+| Observed issue | Source trace and handling |
+| --- | --- |
+| Black viewfinder, shutter reports that the camera is starting, then OneCamera retries fail | Earlier builds fail at the Fuji helper access check, burst planner verification, manual white-balance request, or Hybrid AE request. The patch checks helper access and DEX register types and uses Google's standard request when the HAL omits the Pixel vendor keys. Pixel manual white balance still uses its paired vendor keys where exposed. |
+| Native OpenCL crash and missing AION buffer library | The audited ARM64 binary initializes AION in required mode at engine startup. The preview uses the same constructor's optional mode, Google's CPU merge and finish, and skips the separate crashing OpenCL warm-up. GCam still receives the phone's real RAW and sensor metadata. The logs show unavailable OpenCL libraries and an unknown Fairphone tuning code. Google’s generic tuning still applies pending a matching calibrated profile. |
+| Face retouching aborts the process | The abort traces through `FaceBeautificationNative_createHandle` to the AION constructor. In 11.3, bits `0x2` and `0x4` select that backend. Version 1.1.26 keeps Google's basic retouch implementation and clears those bits for deblur and eye widening on FP4. Adaptive and preview retouch variants remain gated. |
+| No previous metadata throughout low-light preview | `qtv` rejected consecutive timestamps roughly 100.52 ms apart because its interval was capped just below 100 ms. The FP4 window now covers the reported 8 fps floor with a small margin. The original motion calculation receives the paired frames. Empty buffers and frame-loss reports remain visible for diagnosis. |
+| Out-of-range buffer counts, missing late buffers, photo and Night Sight failing to finish | The queue and history changes address demonstrated producer limits. Frames already lost by the driver, device disconnects, and unfinished captures require on-device verification. Panorama and Photo Sphere saved on the reported test and use different capture paths. |
+| Front camera fails before its first frame | The vendor service reported `unknown device 1`, then the camera reported a device error. The app now revalidates the selected ID and any same-facing alternative against Camera2, including IDs still present in the public list. If the service exposes no usable front camera, the trace still needs device-side investigation. |
+| Reported logical camera ID and an `8` zoom button | Physical-lens lookup uses the stock focal-length route when a result gives the logical ID. Fairphone quick stops use sensor focal lengths, sensor sizes and the active device's Camera2 zoom range. The digital range remains available through the native zoom control. |
+| `eisTrackRegion` and OIS v4 keys missing | The guarded EIS region path still uses the vendor keys where supported. Rear sensors exposing `STATISTICS_OIS_SAMPLES` can now use Google's existing Camera2 OIS v2 estimator. The `geo_cal` asset serves a separate device-calibrated stabilization path. A missing file and absent matching calibration prevent validating that path on FP4. |
+| Video and Motion Photo encoder configuration | The FP4 log shows Qualcomm HEVC configure failures in both Motion Photo encoder paths. Motion Photo uses the stock AVC path. Regular SDR video now uses AVC when the active camera advertises an AVC recording profile, and keeps the stock HEVC path for HEVC profiles and HDR. Slow motion resolves an advertised size and rate before constructing its capture session. |
+| Settings crashes while opening or returning | Android 15 lacks the accessibility action accessed by the old bottom-sheet initializer, and lacks `BackEvent.getFrameTimeMillis()`. The patch removes the unused action lookup and uses the frame timestamp API where available. A setting-specific failure after these changes needs its own new trace. |
+| Classic Chrome missing | Classic Chrome can be created under Custom Looks and then selected in the camera. The existing original and custom looks are retained. |
+| Google services, models and optional features | The logs show Mars allowlist, Google certificate and C2PA enrollment failures, unavailable Wearable API and missing Camera Hub intents. These affect their own integrations. Some models already use Google's CPU TensorFlow Lite delegate. The Tensor delegate and Pixel-calibrated vendor paths still require the matching hardware or service. |
+| Remaining vendor and UI diagnostics | Missing EEPROM white-balance calibration and incomplete HAL face metadata affect the inputs available to Google processing. The app uses the sensor metadata the HAL does return. Flash choices remain subject to camera capabilities. Layout, thermal listener, MIME inventory and log tag warnings continued alongside camera startup. Preview cancellation, dead handler callbacks and PixelCopy without a source appeared during failed starts or teardown. |
+
+## Install and test
+
+1. Download `pixel-camera-fairphone-preview.mpp` from a [Fairphone 4 and 5 prerelease](https://github.com/petebaker17/Pixel-Camera/releases) and add it as a **local** Morphe source. Select the preview as the source for this patching run.
+2. Patch the [complete stock Pixel Camera 11.3.038.1025013078.20 APKM](https://www.apkmirror.com/apk/google-inc/camera/pixel-camera-11-3-038-1025013078-20-release/). Morphe lists it as **Pixel Camera 11.3 Custom Looks Beta** and displays the upstream Android 17 description. The preview produces an APK with Android 15-compatible install metadata. Install Morphe's output.
+3. Open the patched app, grant camera permission, and use **Photo** at **1×**. Confirm you have a live preview, then take a picture and check that its JPEG opens in the gallery.
+4. In **Settings → Advanced → Custom Looks**, add **Classic Chrome** or **ETERNA**. Select it in Photo and check both the viewfinder and a saved JPEG. Test the front camera or ultrawide after the main camera works, if the phone exposes that camera to the app.
+
+## Phone-only crash reports
+
+With preview 1.1.15 or later, reproduce the crash and open **Camera diagnostics** from the app drawer. It starts in its own process, so it can display Android's latest report even if the camera shuts down immediately. Read the report, then use **Copy report** or **Share report**. The report stays on the phone until you choose a destination. Use a private destination if you want to keep it restricted to your collaborators.
+
+The report includes the model, Android API level, preview version, and camera initialization state when available. A `stage=ready` checkpoint means `Gcam_Create` returned a camera engine. On Android 12 and later, the report also reads the crashing thread's native library names, relative addresses and build IDs if Android retained the trace.
+
+For earlier builds, or failures where the app stays open, ADB can capture the preview's local diagnostics and the crash buffer.
+
+```sh
+adb logcat -d -s PixelCameraFairphone
+adb logcat -b crash -d -t 100
+```
+
+The diagnostic tag reports the device, Android SDK level, camera ID and facing, Camera2 hardware level, capabilities, and advertised JPEG, YUV and RAW formats. Starting with the native diagnostics preview, it also shows the number and roles of the sensor metadata entries passed to `Gcam_Create`. If initialization fails, include those lines and nearby native GCam messages. A zero count means the capture engine received no eligible RAW camera metadata. The original Fairphone 5 preview uses the older `PixelCameraFP5` tag.
+
+To build the preview locally, follow the [Fuji bundle build](FUJI_RECIPES.md#build-and-install) and pass `--fairphone --kotlin-lib /path/to/kotlinc/lib` with the [Kotlin 2.4.0 compiler](https://github.com/JetBrains/kotlin/releases/tag/v2.4.0). The preview's GitHub prerelease is separate from the main Morphe update source.
