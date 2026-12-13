@@ -19,7 +19,8 @@ public final class FairphoneCompatibility {
     private static final ConcurrentSkipListMap<String, String> CAMERAS = new ConcurrentSkipListMap<>();
     private static final boolean FAIRPHONE = "Fairphone".equalsIgnoreCase(Build.MANUFACTURER);
     private static final boolean FP4 = FAIRPHONE && "FP4".equalsIgnoreCase(Build.DEVICE);
-    private static final boolean SUPPORTED_DEVICE = FP4 || (FAIRPHONE && "FP5".equalsIgnoreCase(Build.DEVICE));
+    private static final boolean FP5 = FAIRPHONE && "FP5".equalsIgnoreCase(Build.DEVICE);
+    private static final boolean SUPPORTED_DEVICE = FP4 || FP5;
     private static volatile ActivityManager activityManager;
 
     private FairphoneCompatibility() {}
@@ -28,11 +29,16 @@ public final class FairphoneCompatibility {
         return SUPPORTED_DEVICE;
     }
 
+    public static boolean isFairphone5() {
+        return FP5;
+    }
+
     public static boolean initializeDiagnostics(Context context) {
         String process = Application.getProcessName();
         if (process.equals(context.getPackageName() + DIAGNOSTICS_PROCESS)) return true;
         if (SUPPORTED_DEVICE && process.equals(context.getPackageName())) {
             activityManager = context.getSystemService(ActivityManager.class);
+            FairphoneStabilization.initialize(context);
         }
         return false;
     }

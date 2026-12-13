@@ -1,11 +1,13 @@
 package com.google.android.patch.cameralooks;
 
+import android.Manifest;
 import android.app.Activity;
 import android.app.ActivityManager;
 import android.app.ApplicationExitInfo;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.widget.Button;
@@ -20,6 +22,15 @@ import java.nio.charset.StandardCharsets;
 public final class FairphoneDiagnosticsActivity extends Activity {
     private static final String TITLE = "Camera diagnostics";
     private static final String PREVIEW_VERSION = "__FAIRPHONE_PREVIEW_VERSION__";
+    private static final int CAMERA_PERMISSION_REQUEST = 1;
+    private TextView reportView;
+    private Button test;
+    private Button share;
+    private Button copy;
+    private Thread reportThread;
+    private Thread testThread;
+    private String testReport;
+    private String displayedReport;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -40,36 +51,111 @@ public final class FairphoneDiagnosticsActivity extends Activity {
         title.setTextSize(24);
         screen.addView(title);
 
-        TextView reportView = new TextView(this);
-        reportView.setText("Reading the most recent camera crash…");
+        reportView = new TextView(this);
+        reportView.setText("Reading camera diagnostics…");
         reportView.setTextIsSelectable(true);
         ScrollView scroll = new ScrollView(this);
         scroll.addView(reportView);
         screen.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
 
-        Button share = new Button(this);
+        test = new Button(this);
+        test.setText("Test 1× OIS and ultrawide EIS");
+        test.setOnClickListener(view -> startTest());
+        screen.addView(test);
+
+        share = new Button(this);
         share.setText("Share report");
         share.setEnabled(false);
         screen.addView(share);
 
-        Button copy = new Button(this);
+        share.setOnClickListener(view -> share(displayedReport));
+
+        copy = new Button(this);
         copy.setText("Copy report");
         copy.setEnabled(false);
         screen.addView(copy);
+        copy.setOnClickListener(view -> getSystemService(ClipboardManager.class)
+                .setPrimaryClip(ClipData.newPlainText(TITLE, displayedReport)));
         setContentView(screen);
+        if (savedInstanceState != null) testReport = savedInstanceState.getString("stabilization");
+    }
 
-        new Thread(() -> {
-            String report = readReport();
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (reportView != null) refreshReport();
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        if (testThread != null) testThread.interrupt();
+        testThread = null;
+        if (test != null) {
+            test.setEnabled(true);
+            test.setText("Test 1× OIS and ultrawide EIS");
+        }
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        super.onSaveInstanceState(outState);
+        outState.putString("stabilization", testReport);
+    }
+
+    private void refreshReport() {
+        String latestTest = testReport;
+        reportThread = new Thread(() -> {
+            Thread worker = Thread.currentThread();
+            String report = readReport(latestTest);
             runOnUiThread(() -> {
-                if (isFinishing() || isDestroyed()) return;
+                if (isFinishing() || isDestroyed() || reportThread != worker) return;
+                displayedReport = report;
                 reportView.setText(report);
-                share.setOnClickListener(view -> share(report));
-                copy.setOnClickListener(view -> getSystemService(ClipboardManager.class)
-                        .setPrimaryClip(ClipData.newPlainText(TITLE, report)));
                 share.setEnabled(true);
                 copy.setEnabled(true);
             });
-        }, "CameraReport").start();
+        }, "CameraReport");
+        reportThread.start();
+    }
+
+    private void startTest() {
+        if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[] { Manifest.permission.CAMERA }, CAMERA_PERMISSION_REQUEST);
+            return;
+        }
+        test.setEnabled(false);
+        test.setText("Testing stabilization…");
+        testThread = new Thread(() -> {
+            Thread worker = Thread.currentThread();
+            String result;
+            try {
+                result = FairphoneStabilizationTest.run(this);
+            } catch (InterruptedException exception) {
+                return;
+            }
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed() || testThread != worker) return;
+                testThread = null;
+                testReport = result;
+                test.setEnabled(true);
+                test.setText("Test 1× OIS and ultrawide EIS");
+                refreshReport();
+            });
+        }, "CameraStabilizationTest");
+        testThread.start();
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(requestCode, permissions, results);
+        if (requestCode != CAMERA_PERMISSION_REQUEST || test == null) return;
+        if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) {
+            startTest();
+        } else {
+            testReport = "Camera permission is needed to run the Camera2 tests.\n";
+            refreshReport();
+        }
     }
 
     private void share(String report) {
@@ -79,11 +165,15 @@ public final class FairphoneDiagnosticsActivity extends Activity {
         startActivity(Intent.createChooser(intent, "Share camera report"));
     }
 
-    private String readReport() {
+    private String readReport(String latestTest) {
         StringBuilder report = new StringBuilder(TITLE).append('\n')
                 .append("Fairphone preview ").append(PREVIEW_VERSION).append('\n')
                 .append("Device ").append(Build.DEVICE).append(", Android API ")
-                .append(Build.VERSION.SDK_INT).append('\n');
+                .append(Build.VERSION.SDK_INT).append('\n')
+                .append("\nCamera2 stabilization tests\n")
+                .append(latestTest == null ? "Run the test above to check both rear lenses.\n" : latestTest)
+                .append("\nPixel Camera capture results\n")
+                .append(FairphoneStabilization.readPixelReport(this)).append('\n');
         ActivityManager manager = getSystemService(ActivityManager.class);
         if (manager == null) return report.append("Android crash history is unavailable.\n").toString();
         try {

@@ -95,21 +95,40 @@ public final class CameraCompatibility {
         CameraCharacteristics info = camera(id);
         if (info == null || !Integer.valueOf(CameraCharacteristics.LENS_FACING_BACK)
                 .equals(info.get(CameraCharacteristics.LENS_FACING))) return -1;
+        return supportsOisSamples(info) ? 2 : -1;
+    }
+
+    public static Integer standardOisVersion(String id, CaptureResult.Key<?> vendorX, CaptureResult.Key<?> vendorY) {
+        CameraCharacteristics info = camera(id);
+        if (info == null || !Integer.valueOf(CameraCharacteristics.LENS_FACING_BACK)
+                .equals(info.get(CameraCharacteristics.LENS_FACING))) return null;
+        try {
+            var results = info.getAvailableCaptureResultKeys();
+            boolean hasPixelKeys = results != null && vendorX != null && vendorY != null
+                    && results.contains(vendorX) && results.contains(vendorY);
+            if (!hasPixelKeys && supportsOisSamples(info)) {
+                Log.i(TAG, "Using Pixel Camera's Camera2 OIS sample reader on ID " + id);
+                return 2;
+            }
+        } catch (RuntimeException exception) {
+            Log.w(TAG, "Could not check Pixel OIS result keys for " + id, exception);
+        }
+        return null;
+    }
+
+    static boolean supportsOisSamples(CameraCharacteristics info) {
         try {
             int[] modes = info.get(CameraCharacteristics.STATISTICS_INFO_AVAILABLE_OIS_DATA_MODES);
             var requests = info.getAvailableCaptureRequestKeys();
             var results = info.getAvailableCaptureResultKeys();
-            if (modes != null && requests != null && results != null
+            return modes != null && requests != null && results != null
                     && requests.contains(CaptureRequest.STATISTICS_OIS_DATA_MODE)
-                    && results.contains(CaptureResult.STATISTICS_OIS_SAMPLES)) {
-                for (int mode : modes) {
-                    if (mode == CameraMetadata.STATISTICS_OIS_DATA_MODE_ON) return 2;
-                }
-            }
-        } catch (RuntimeException e) {
-            Log.w(TAG, "Could not read Camera2 OIS capabilities for " + id, e);
+                    && results.contains(CaptureResult.STATISTICS_OIS_SAMPLES)
+                    && Arrays.stream(modes).anyMatch(mode -> mode == CameraMetadata.STATISTICS_OIS_DATA_MODE_ON);
+        } catch (RuntimeException exception) {
+            Log.w(TAG, "Could not read Camera2 OIS capabilities", exception);
+            return false;
         }
-        return -1;
     }
 
     public static int rawStreamFormat(String id, int format) {
@@ -334,7 +353,7 @@ public final class CameraCompatibility {
         }
     }
 
-    private static double focalRatio(CameraCharacteristics info) {
+    static double focalRatio(CameraCharacteristics info) {
         float[] focalLengths = info.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS);
         SizeF sensor = info.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE);
         if (focalLengths == null || focalLengths.length == 0 || sensor == null

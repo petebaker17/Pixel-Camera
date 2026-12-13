@@ -8,6 +8,7 @@ from port_113_features import HELPER, HELPER_PACKAGE, replace_once
 FAIRPHONE_SOURCES = Path(__file__).resolve().parents[2] / "java_patches" / "fairphone"
 FAIRPHONE = f"L{HELPER_PACKAGE}/FairphoneCompatibility;"
 COMPATIBILITY = f"L{HELPER_PACKAGE}/CameraCompatibility;"
+STABILIZATION = f"L{HELPER_PACKAGE}/FairphoneStabilization;"
 PHOTO_ZOOM = f"L{HELPER_PACKAGE}/PhotoZoom;"
 CAMERA_REQUEST_KEY = "Landroid/hardware/camera2/CaptureRequest$Key;"
 GCAM_INIT_PARAMS = "Lcom/google/googlex/gcam/InitParams;"
@@ -102,6 +103,64 @@ def patch_fairphone(decoded, preview_version):
     diagnose_native_camera_creation(primary / "mvu.smali")
     patch_photo_lens_switch(primary)
     patch_native_photo_zoom(primary, secondary)
+    patch_stabilization(primary)
+
+
+def patch_stabilization(primary):
+    result_callback = "    .locals 6\n\n    const-string v0, \"onCaptureCompleted\""
+    replace_once(primary / "tj.smali", result_callback, (
+        "    .locals 6\n\n"
+        "    iget-object v0, p0, Ltj;->g:Ljava/lang/String;\n"
+        f"    invoke-static {{v0, p1, p2}}, {STABILIZATION}->recordPixelFrame("
+        "Ljava/lang/String;Landroid/hardware/camera2/CaptureRequest;"
+        "Landroid/hardware/camera2/TotalCaptureResult;)V\n\n"
+        '    const-string v0, "onCaptureCompleted"'
+    ), ".method public final d(Landroid/hardware/camera2/CaptureRequest;"
+       "Landroid/hardware/camera2/TotalCaptureResult;J)V")
+
+    # Only replace a configured v4 reader on FP5. The v4 reader needs the
+    # Pixel X/Y result keys from otn; the existing v2 reader uses OisSample[].
+    version_method = ".method public final synthetic a()Ljava/lang/Object;"
+    ois_version = primary / "msb.smali"
+    facing = "    :stock_ois_version\n    invoke-interface {v0}, Lvkn;->m()Lvky;"
+    replace_once(ois_version, facing, (
+        "    :stock_ois_version\n"
+        "    move-object v3, v0\n"
+        "    invoke-interface {v0}, Lvkn;->m()Lvky;"
+    ), version_method)
+    configured_version = (
+        "    sget-object v0, Lkqt;->x:Lkqh;\n\n"
+        "    invoke-virtual {p0, v0}, Lksv;->a(Lkqh;)Lj$/util/Optional;\n\n"
+        "    move-result-object p0\n\n"
+        "    invoke-virtual {p0}, Lj$/util/Optional;->get()Ljava/lang/Object;\n\n"
+        "    move-result-object v0\n\n"
+    )
+    result_key = "Landroid/hardware/camera2/CaptureResult$Key;"
+    replace_once(ois_version, configured_version + "    return-object v0", configured_version + (
+        f"    invoke-static {{}}, {FAIRPHONE}->isFairphone5()Z\n"
+        "    move-result v1\n"
+        "    if-eqz v1, :return_configured_ois_version\n"
+        "    move-object v1, v0\n"
+        "    check-cast v1, Ljava/lang/Integer;\n"
+        "    invoke-virtual {v1}, Ljava/lang/Integer;->intValue()I\n"
+        "    move-result v1\n"
+        "    const/4 v2, 0x4\n"
+        "    if-ne v1, v2, :return_configured_ois_version\n"
+        "    invoke-interface {v3}, Lvkn;->k()Lvkq;\n"
+        "    move-result-object v1\n"
+        "    if-eqz v1, :return_configured_ois_version\n"
+        "    iget-object v1, v1, Lvkq;->a:Ljava/lang/String;\n"
+        f"    sget-object v2, Ltsf;->v:{result_key}\n"
+        f"    sget-object v3, Ltsf;->w:{result_key}\n"
+        f"    invoke-static {{v1, v2, v3}}, {COMPATIBILITY}->standardOisVersion("
+        f"Ljava/lang/String;{result_key}{result_key})Ljava/lang/Integer;\n"
+        "    move-result-object v1\n"
+        "    if-nez v1, :return_standard_ois_version\n\n"
+        "    :return_configured_ois_version\n"
+        "    return-object v0\n\n"
+        "    :return_standard_ois_version\n"
+        "    return-object v1"
+    ), version_method)
 
 
 def patch_photo_lens_switch(primary):
