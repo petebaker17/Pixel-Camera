@@ -139,6 +139,12 @@ public final class FairphoneHdrCaptureDiagnostics {
         if (FairphoneDiagnosticsConsent.enabled()) detail("HDR+ shot=" + shot + " finalFormat=" + format);
     }
 
+    public static void mergedDng(int shot, ByteBuffer dng) {
+        if (FairphoneDiagnosticsConsent.enabled()) {
+            detail("HDR+ shot=" + shot + " mergedDngBytes=" + (dng == null ? 0 : dng.remaining()));
+        }
+    }
+
     public static void shotLog(int shotId, boolean mergeFailed) {
         record(shotId, mergeFailed ? Stage.MERGE_FAILED : Stage.SHOT_LOG);
     }

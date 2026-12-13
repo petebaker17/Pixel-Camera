@@ -7,6 +7,8 @@ import android.hardware.camera2.CameraManager;
 import android.hardware.camera2.CameraMetadata;
 import android.hardware.camera2.CaptureRequest;
 import android.hardware.camera2.CaptureResult;
+import android.hardware.camera2.params.OutputConfiguration;
+import android.hardware.camera2.params.SessionConfiguration;
 import android.media.MediaRecorder;
 import android.os.Build;
 import android.os.SystemClock;
@@ -38,6 +40,7 @@ public final class CameraCompatibility {
     private static final Set<String> LOGGED_ZOOM_CAMERAS = ConcurrentHashMap.newKeySet();
     private static final Set<String> LOGGED_CONFIGURATIONS = ConcurrentHashMap.newKeySet();
     private static final Set<String> LOGGED_SLOW_MOTION = ConcurrentHashMap.newKeySet();
+    private static final Set<String> LOGGED_SESSIONS = ConcurrentHashMap.newKeySet();
     private static volatile CameraManager manager;
     private static volatile boolean hasPixelEisRegion;
     private static volatile String knownPublicIds = "";
@@ -268,6 +271,29 @@ public final class CameraCompatibility {
             if (captureFps > playbackFps) Log.i(TAG, "Slow Motion profile " + profile);
             else Log.w(TAG, "Slow Motion has no usable high-frame-rate profile: " + profile);
         }
+    }
+
+    public static void prepareCameraSession(String cameraId, SessionConfiguration session) {
+        if (!FAIRPHONE_4 || Build.VERSION.SDK_INT < 33) return;
+        CameraCharacteristics camera = camera(cameraId);
+        if (camera == null) return;
+        long[] useCases = camera.get(CameraCharacteristics.SCALER_AVAILABLE_STREAM_USE_CASES);
+        StringJoiner outputs = new StringJoiner(", ", "[", "]");
+        for (OutputConfiguration output : session.getOutputConfigurations()) {
+            long useCase = output.getStreamUseCase();
+            if (useCase != 0 && (useCases == null || Arrays.stream(useCases).noneMatch(value -> value == useCase))) {
+                output.setStreamUseCase(0);
+            }
+            outputs.add("useCase=" + useCase + "->" + output.getStreamUseCase()
+                    + " dynamicRange=" + output.getDynamicRangeProfile()
+                    + " surfaces=" + output.getSurfaces().size());
+        }
+        CaptureRequest request = session.getSessionParameters();
+        String description = "id=" + cameraId + " type=" + session.getSessionType()
+                + " fps=" + (request == null ? null : request.get(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE))
+                + " stabilization=" + (request == null ? null : request.get(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE))
+                + " outputs=" + outputs;
+        if (LOGGED_SESSIONS.add(description)) Log.i(TAG, "Camera2 session " + description);
     }
 
     public static CaptureResult.Key<?> sensorTemperatureKey(String id, CaptureResult.Key<?> key) {

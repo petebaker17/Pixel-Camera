@@ -51,6 +51,11 @@ public final class FairphoneJpegDiagnostics {
         else if (trace > 0) FairphoneHdrCaptureDiagnostics.detail("Look JPEG trace " + trace + detail);
     }
 
+    public static void rgbUnmapped(int trace, String stage) {
+        String checkpoint = trace < 0 ? "HDR+ shot=" + (-1 - trace) : "Look JPEG trace " + trace;
+        FairphoneHdrCaptureDiagnostics.detail(checkpoint + " stage=" + stage + " result=unmapped-view");
+    }
+
     public static synchronized int startMergedTrace(int shot) {
         if (shot < 0 || !FairphoneDiagnosticsConsent.enabled() || TRACED_MERGES.size() >= MAX_RGB_TRACES
                 || !TRACED_MERGES.add(shot)) return 0;

@@ -35,6 +35,14 @@ public final class FairphoneCompatibility {
         return FP5;
     }
 
+    public static void logMergeProcessor(Object processor) {
+        if (SUPPORTED_DEVICE) Log.i(TAG, "Google HDR+ merge processor " + processor);
+    }
+
+    public static boolean allowFinishModel(boolean enabled) {
+        return enabled && !FP4;
+    }
+
     public static boolean initializeDiagnostics(Context context) {
         String process = Application.getProcessName();
         if (process.equals(context.getPackageName() + DIAGNOSTICS_PROCESS)) return true;

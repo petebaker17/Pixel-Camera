@@ -219,6 +219,10 @@
     const/4 v0, 0x0
 
     :try_start_probe
+    if-eqz p2, :unmapped
+    invoke-virtual {p2}, @RGB@->g()Laaev;
+    move-result-object v1
+    if-eqz v1, :unmapped
     new-instance v1, @OPTIONS@
     invoke-direct {v1}, @OPTIONS@-><init>()V
     move-object v0, v1
@@ -232,6 +236,10 @@
     .catch Ljava/lang/RuntimeException; {:try_start_probe .. :try_end_probe} :probe_exception
     .catch Ljava/lang/OutOfMemoryError; {:try_start_probe .. :try_end_probe} :probe_exception
     goto :close_options
+
+    :unmapped
+    invoke-static {p0, p1}, @DIAGNOSTICS@->rgbUnmapped(ILjava/lang/String;)V
+    return-void
 
     :probe_exception
     move-exception v1

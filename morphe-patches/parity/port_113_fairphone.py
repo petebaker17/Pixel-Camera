@@ -113,7 +113,7 @@ def patch_fairphone(decoded, preview_version):
 
     allow_fairphone_tuning_fallback(primary / "pjc.smali")
     select_fairphone_cpu_processing(primary)
-    guard_android_framework_calls(secondary)
+    guard_android_framework_calls(primary, secondary)
     diagnose_native_camera_creation(primary / "mvu.smali")
     patch_hdr_capture_diagnostics(decoded)
     patch_hdr_jpeg_handoff(decoded)
@@ -494,6 +494,12 @@ def patch_hdr_capture_diagnostics(decoded):
         f"    invoke-static {{v0, p2}}, {HELPER}->patchProbeMergedRgb(I{image})V"
     ), final_signature)
 
+    dng_callback = secondary / "aaio.smali"
+    replace_once(dng_callback, "    .locals 0", (
+        "    .locals 0\n\n"
+        f"    invoke-static {{p1, p2}}, {HDR_CAPTURE}->mergedDng(ILjava/nio/ByteBuffer;)V"
+    ), ".method public final onDataAvailable(ILjava/nio/ByteBuffer;II)V")
+
     # Read Google's own merge-failure flag after it parses the shot log.
     merge_status = "    iget-boolean v5, v5, Laajx;->d:Z"
     replace_once(tertiary / "aaja.smali", merge_status, merge_status + (
@@ -711,6 +717,16 @@ def patch_video_configuration(decoded):
                      "    invoke-direct {v2, v3}, Lvci;-><init>(Lvko;)V\n\n"
                      "    invoke-direct {v1, v2, v3}, Lvgi;-><init>(Lvcj;Lvko;)V"
                  ), ".method public final c()Lvkq;")
+    # The primary DEX is at its method-reference limit. Keep the complete
+    # CameraPipe session wrapper together in the DEX with room for its hooks.
+    camera_pipe = decoded / "smali_classes3/sb.smali"
+    (decoded / "smali/sb.smali").rename(camera_pipe)
+    session = "    invoke-virtual {v0, v2}, Landroid/hardware/camera2/CameraDevice;->createCaptureSession("
+    replace_once(camera_pipe, session, (
+        f"    invoke-static {{v10, v2}}, {COMPATIBILITY}->prepareCameraSession("
+        "Ljava/lang/String;Landroid/hardware/camera2/params/SessionConfiguration;)V\n\n"
+        + session
+    ), ".method public final e(Lvt;)Z")
     video = decoded / "smali_classes2/jek.smali"
     replace_once(video, "    :goto_d\n    invoke-virtual {v2, v3, v4}, Lljy;->o(Luws;Luwu;)Z", f"""    :goto_d
     sget-object v5, Ltfc;->f:Ltfc;
@@ -982,10 +998,15 @@ def select_fairphone_cpu_processing(primary):
         "    if-nez p3, :cond_3\n\n" + finish_choice
     ), ".method public constructor <init>(Lmus;Ljava/io/File;Lksp;Lvop;)V")
 
-    # Keep the existing CPU merge enum available for selecting its native ID.
+    # Try Google's Sabre RAW burst merge on FP4, where the Spatial Merge CPU
+    # route has reached finishing with a missing source address.
     processor = primary / "aaed.smali"
     field = ".field public static final a:Laaed;"
-    replace_once(processor, field, field + "\n\n.field public static final cpu:Laaed;")
+    replace_once(processor, field, field + "\n\n.field public static final cpu:Laaed;"
+                 "\n\n.field public static final sabre:Laaed;")
+    sabre = "    invoke-direct {v0}, Laaed;-><init>()V"
+    replace_once(processor, sabre, sabre + "\n\n    sput-object v0, Laaed;->sabre:Laaed;",
+                 ".method static constructor <clinit>()V")
     cpu = (
         '    const-string v1, "kSpatialMergeCpu"\n\n'
         "    invoke-direct {v0, v1}, Laaed;-><init>(Ljava/lang/String;)V"
@@ -1001,14 +1022,33 @@ def select_fairphone_cpu_processing(primary):
         f"    invoke-static {{}}, {FAIRPHONE}->isSupportedDevice()Z\n"
         "    move-result v1\n"
         "    if-eqz v1, :stock_merge_processor\n"
+        f"    invoke-static {{}}, {FAIRPHONE}->isFairphone5()Z\n"
+        "    move-result v1\n"
+        "    if-nez v1, :spatial_merge_cpu\n"
+        "    sget-object v1, Laaed;->sabre:Laaed;\n"
+        "    goto :merge_processor_selected\n\n"
+        "    :spatial_merge_cpu\n"
         "    sget-object v1, Laaed;->cpu:Laaed;\n"
         "    goto :merge_processor_selected\n\n"
         "    :stock_merge_processor\n"
         "    sget-object v1, Laaed;->a:Laaed;\n\n"
         "    :merge_processor_selected\n"
+        f"    invoke-static {{v1}}, {FAIRPHONE}->logMergeProcessor(Ljava/lang/Object;)V\n"
         "    move-object v2, v0\n\n"
         f"    check-cast v2, {GCAM_INIT_PARAMS}"
     ), ".method public final synthetic a()Ljava/lang/Object;")
+
+    # Both optional finishing models reported initialization failures on FP4.
+    for model in ("finish_ml_walnut_enabled", "finish_tomte_grain_enabled"):
+        setting = (
+            "    invoke-static {v1, v2, v3, v15}, Lcom/google/googlex/gcam/GcamModuleJNI;"
+            f"->InitParams_{model}_set(J{GCAM_INIT_PARAMS}Z)V"
+        )
+        replace_once(primary / "mvu.smali", setting, (
+            f"    invoke-static {{v15}}, {FAIRPHONE}->allowFinishModel(Z)Z\n"
+            "    move-result v15\n"
+            + setting
+        ), ".method public final synthetic a()Ljava/lang/Object;")
 
 
 def diagnose_native_camera_creation(startup):
@@ -1073,7 +1113,7 @@ def diagnose_native_camera_creation(startup):
 """)
 
 
-def guard_android_framework_calls(secondary):
+def guard_android_framework_calls(primary, secondary):
     # RecyclerView compares full SDK versions. On Android 15, derive the same
     # major-version value from SDK_INT because SDK_INT_FULL was added in API 36.
     sdk_full = "    sget v0, Landroid/os/Build$VERSION;->SDK_INT_FULL:I"
@@ -1088,6 +1128,17 @@ def guard_android_framework_calls(secondary):
         "    const v1, 100000\n"
         "    mul-int/2addr v0, v1"
     ), ".method public static a()I")
+
+    # Android exposes this ViewTreeObserver method starting in API 36.1.
+    replace_once(primary / "dfg.smali", "    .locals 0", (
+        "    .locals 2\n\n"
+        "    invoke-static {}, Lli;->a()I\n"
+        "    move-result v0\n"
+        "    const v1, 3600001\n"
+        "    if-ge v0, v1, :public_scroll_dispatch\n"
+        "    return-void\n\n"
+        "    :public_scroll_dispatch"
+    ), ".method public static final a(Landroid/view/ViewTreeObserver;)V")
 
     # SettingsLib can use its standard styling on Android versions without
     # the Expressive framework flag and full SDK field.
