@@ -66,7 +66,8 @@ def build(args):
         # Check the camera paths we patch before handing the bundle to Morphe.
         audited_classes = [
             "mtm", "mwt", "rrw", "osr", "qco", "ppc", "qow", "ksv", "ndu", "noj", "jbw", "aais",
-            "vgd", "joe", "jek", "eah",
+            "vgd", "joe", "jek", "eah", "fvt", "mg", "aenb", "tn", "vac", "kle", "iio", "qsz", "xct",
+            "mus", "kzq",
         ]
         subprocess.run([
             args.java, "--class-path", args.patcher, Path(__file__).with_name("CheckCameraDex.java"),

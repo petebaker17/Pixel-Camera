@@ -308,6 +308,12 @@ public final class TomteLutActivity extends Activity {
         statusRow.setGravity(Gravity.CENTER_VERTICAL);
         statusRow.setPadding(dp(12), dp(4), dp(4), dp(12));
 
+        TextView chrome = buildSubheaderPill("Classic Chrome", v -> showClassicChromeEditor());
+        LinearLayout.LayoutParams chromeParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        chromeParams.setMargins(dp(12), 0, 0, dp(8));
+        scrollBody.addView(chrome, chromeParams);
+
         mStatusLabel = new TextView(this);
         applyTextStyle(mStatusLabel, "TextAppearance.SettingsLib.BodyMedium", 14, mFontTitleMedium, mPrimaryColor);
         statusRow.addView(mStatusLabel, new LinearLayout.LayoutParams(
@@ -448,11 +454,15 @@ public final class TomteLutActivity extends Activity {
                     switch (index) {
                         case 0: openLookPicker(); break;
                         case 1: showRecipeEditor(null, ""); break;
-                        case 2: showRecipeEditor(null, "Film Simulation: Classic Chrome"); break;
+                        case 2: showClassicChromeEditor(); break;
                         case 3: showRecipeEditor(null, "Name: ETERNA\nFilm Simulation: ETERNA"); break;
                         default: break;
                     }
                 }).show();
+    }
+
+    private void showClassicChromeEditor() {
+        showRecipeEditor(null, "Name: Classic Chrome\nFilm Simulation: Classic Chrome");
     }
 
     @Override

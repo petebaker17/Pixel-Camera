@@ -145,6 +145,25 @@ def patch_fairphone_stream_limits(decoded):
         "    iget-object v7, v1, Lvjj;->a:Lvjg;"
     ), ".method public final synthetic a()Ljava/lang/Object;")
 
+    # Keep GCam's ZSL history and its extended history within the RAW queue.
+    # The live post-shutter HDR+ and Night Sight burst planners keep their limits.
+    history = decoded / "smali/mus.smali"
+    signature = ".method public constructor <init>(Lljy;Lksv;)V"
+    base_count = "    move-result v0\n\n    invoke-virtual {p1}, Lljy;->g()Z\n\n    move-result v2"
+    replace_once(history, base_count, (
+        "    move-result v0\n\n"
+        f"    invoke-static {{v0, v1}}, {COMPATIBILITY}->captureHistoryCapacity(II)I\n"
+        "    move-result v0\n\n"
+        "    invoke-virtual {p1}, Lljy;->g()Z\n\n    move-result v2"
+    ), signature)
+    extended_count = "    float-to-int p1, p1\n\n    iput p1, p0, Lmus;->b:I"
+    replace_once(history, extended_count, (
+        "    float-to-int p1, p1\n\n"
+        f"    invoke-static {{p1, v5}}, {COMPATIBILITY}->captureHistoryCapacity(II)I\n"
+        "    move-result p1\n\n"
+        "    iput p1, p0, Lmus;->b:I"
+    ), signature)
+
     # Select the stock AVC profile for SDR. The downstream HDR branch in
     # Lufz.eR still selects HEVC where the format requires it.
     replace_once(decoded / "smali/joe.smali", "    .locals 7", (
@@ -263,6 +282,136 @@ def patch_accessibility_actions(decoded):
                  ".method static constructor <clinit>()V")
 
 
+def patch_back_gesture_time(decoded):
+    for filename, register, signature in (
+        ("smali/fvt.smali", "p0", ".method public static ay(Landroid/window/BackEvent;)Lgcy;"),
+        ("smali_classes2/mg.smali", "p1", ".method public constructor <init>(Landroid/window/BackEvent;)V"),
+    ):
+        replace_once(decoded / filename,
+                     f"    invoke-virtual {{{register}}}, Landroid/window/BackEvent;->getFrameTimeMillis()J",
+                     f"    invoke-static {{{register}}}, {COMPATIBILITY}->backFrameTime(Landroid/window/BackEvent;)J",
+                     signature)
+
+
+def patch_camera_topology(decoded):
+    primary = decoded / "smali"
+    manager = "Landroid/hardware/camera2/CameraManager;"
+    characteristics = "Landroid/hardware/camera2/CameraCharacteristics;"
+    camera_read = (
+        f"    invoke-virtual {{v2, p1}}, {manager}->getCameraCharacteristics"
+        f"(Ljava/lang/String;){characteristics}\n\n    move-result-object v2"
+    )
+    replace_once(primary / "aenb.smali", camera_read, (
+        "    move-object v5, v2\n\n" + camera_read
+        + f"\n\n    invoke-static {{v5, p1, v2}}, {COMPATIBILITY}->recordCamera"
+        f"({manager}Ljava/lang/String;{characteristics})V"
+    ))
+    replace_once(primary / "tn.smali",
+                 f"    invoke-virtual {{v0}}, {manager}->getCameraIdList()[Ljava/lang/String;",
+                 f"    invoke-static {{v0}}, {COMPATIBILITY}->publicCameraIds({manager})[Ljava/lang/String;",
+                 ".method public final a()Ljava/util/List;")
+
+    # Select an exposed camera of the requested facing before the app builds
+    # stream configs and request metadata for the camera ID.
+    facing_match = "    if-ne v2, p1, :cond_0"
+    replace_once(primary / "vac.smali", facing_match, facing_match + (
+        "\n\n    move-object v2, v1\n"
+        "    check-cast v2, Lvkq;\n"
+        "    iget-object v2, v2, Lvkq;->a:Ljava/lang/String;\n"
+        f"    invoke-static {{v2}}, {COMPATIBILITY}->availableCameraForFacing(Ljava/lang/String;)Ljava/lang/String;\n"
+        "    move-result-object v3\n"
+        "    if-eq v2, v3, :camera_id_selected\n"
+        "    invoke-static {v3}, Lvkq;->b(Ljava/lang/String;)Lvkq;\n"
+        "    move-result-object v1\n"
+        "    :camera_id_selected"
+    ), ".method public final e(Lvky;)Lvkq;")
+
+    # Feed hardware-derived optical stops into the stock preset and slider
+    # UI. The regular slider range and any explicit zoom preset stay available.
+    zoom_presets = "    iget-object v5, v0, Lkle;->F:Ljava/lang/String;"
+    replace_once(primary / "kle.smali", zoom_presets, zoom_presets + (
+        "\n\n    if-nez v5, :zoom_stops_ready\n"
+        "    iget-object v5, v0, Lkle;->m:Luvs;\n"
+        "    invoke-interface {v5}, Luvs;->d()Ljava/lang/Object;\n"
+        "    move-result-object v5\n"
+        "    check-cast v5, Ljvp;\n"
+        "    iget-object v5, v5, Ljvp;->a:Lphq;\n"
+        "    invoke-virtual {v5}, Lvkz;->k()Lvkq;\n"
+        "    move-result-object v5\n"
+        "    if-eqz v5, :zoom_stops_ready\n"
+        "    iget-object v5, v5, Lvkq;->a:Ljava/lang/String;\n"
+        f"    invoke-static {{v5}}, {COMPATIBILITY}->opticalZoomStops(Ljava/lang/String;)Ljava/lang/String;\n"
+        "    move-result-object v5\n"
+        "    :zoom_stops_ready"
+    ), ".method public final f(Lkou;)V")
+
+    # Identify physical lenses consistently in sensor and per-frame metadata.
+    role_lookup = "    :cond_2\n    invoke-interface {p0}, Lvkn;->v()Ljava/util/List;"
+    replace_once(primary / "aais.smali", role_lookup, (
+        "    :cond_2\n"
+        "    if-nez v1, :stock_sensor_role\n\n"
+        "    sget-object v7, Lvky;->b:Lvky;\n"
+        "    if-ne v0, v7, :stock_sensor_role\n\n"
+        "    invoke-interface {p0}, Lvkn;->k()Lvkq;\n"
+        "    move-result-object v7\n"
+        "    if-eqz v7, :stock_sensor_role\n\n"
+        "    iget-object v7, v7, Lvkq;->a:Ljava/lang/String;\n"
+        f"    invoke-static {{v7}}, {COMPATIBILITY}->isRearUltrawide(Ljava/lang/String;)Z\n"
+        "    move-result v7\n"
+        "    if-eqz v7, :stock_sensor_role\n\n"
+        "    sget-object v7, Laaew;->o:Laaew;\n"
+        "    return-object v7\n\n"
+        "    :stock_sensor_role\n"
+        "    invoke-interface {p0}, Lvkn;->v()Ljava/util/List;"
+    ), ".method public static r(Lvkn;Lvpd;)Laaew;")
+
+
+def patch_optional_pixel_paths(decoded):
+    primary = decoded / "smali"
+    flags = decoded / "smali_classes2/ksv.smali"
+    flag_name = "    iget-object v0, p1, Lkqg;->a:Ljava/lang/String;"
+    for method in ("n", "u"):
+        replace_once(flags, flag_name, flag_name + (
+            f"\n\n    invoke-static {{v0}}, {COMPATIBILITY}->rejectCameraFlag(Ljava/lang/String;)Z\n"
+            "    move-result v1\n"
+            "    if-eqz v1, :stock_camera_flag\n"
+            "    const/4 v0, 0x0\n"
+            "    return v0\n"
+            "    :stock_camera_flag"
+        ), f".method public final {method}(Lkqi;)Z")
+
+    # Result readers also access the optional vendor tag independently.
+    result_key = "Lphr;->f:Landroid/hardware/camera2/CaptureResult$Key;"
+    for filename, register, missing_label in (
+        ("iio.smali", "v8", "cond_10"), ("qsz.smali", "v2", "cond_f"),
+    ):
+        access = f"    sget-object {register}, {result_key}"
+        replace_once(primary / filename, access, (
+            f"    invoke-static {{}}, {COMPATIBILITY}->useEisRegion()Z\n"
+            f"    move-result {register}\n"
+            f"    if-eqz {register}, :{missing_label}\n\n" + access
+        ))
+
+    # This MIME selector is shared by Motion Photo prewarm and recording.
+    hevc = '    const-string p0, "video/hevc"'
+    replace_once(primary / "xct.smali", hevc, hevc + (
+        f"\n\n    invoke-static {{p0}}, {COMPATIBILITY}->motionVideoMime(Ljava/lang/String;)Ljava/lang/String;\n"
+        "    move-result-object p0"
+    ), ".method public final b()Ljava/lang/String;")
+
+    # Face retouching initializes an AION handle before it receives an image.
+    # Use its existing disabled implementation when the vendor backend is absent.
+    retouch_gate = "    if-nez v0, :cond_1\n\n    new-instance p0, Llye;"
+    replace_once(primary / "kzq.smali", retouch_gate, (
+        "    if-eqz v0, :face_retouch_disabled\n\n"
+        f"    invoke-static {{}}, {COMPATIBILITY}->useFaceRetouching()Z\n"
+        "    move-result v0\n"
+        "    if-nez v0, :cond_1\n\n"
+        "    :face_retouch_disabled\n"
+        "    new-instance p0, Llye;"
+    ), ".method public final synthetic a()Ljava/lang/Object;")
+
+
 def patch_recipe_capture(decoded):
     patch_opencl_prewarming(decoded)
     patch_logical_camera_resolution(decoded)
@@ -271,6 +420,9 @@ def patch_recipe_capture(decoded):
     patch_fairphone_stream_limits(decoded)
     patch_slow_motion_profile(decoded)
     patch_accessibility_actions(decoded)
+    patch_back_gesture_time(decoded)
+    patch_camera_topology(decoded)
+    patch_optional_pixel_paths(decoded)
     helpers = decoded / "smali_classes3" / HELPER_PACKAGE / "TomteInitHelper.smali"
     # Use the same three noise-reduction paths as the existing Photo settings.
     nr = ".method public static getNoiseReductionMode()I"
