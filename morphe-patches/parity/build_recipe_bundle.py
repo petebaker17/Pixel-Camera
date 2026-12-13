@@ -131,6 +131,7 @@ def build(args):
             "mtm", "mwt", "rrw", "osr", "qco", "ppc", "qow", "ksv", "ndu", "noj", "jbw", "aais",
             "vgd", "ufz", "jek", "eah", "fvt", "mg", "aenb", "tn", "vac", "kle", "iio", "qsz", "xct",
             "mus", "lxm", "msb", "qtv", "ped", "qdc", "hml",
+            "raf", "rie", "rji", "qvb",
         ]
         if args.fairphone:
             audited_classes += ["mvu", "pjc", "orb", "ord", "phl", "knd", "kow", "klv", "jzt", "tj",

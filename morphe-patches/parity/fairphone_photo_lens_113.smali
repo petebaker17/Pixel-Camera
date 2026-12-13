@@ -15,6 +15,27 @@
     invoke-static {v0}, @COMPATIBILITY@->availableCameraForFacing(Ljava/lang/String;)Ljava/lang/String;
     move-result-object v1
     iput-object v1, p0, Lord;->patchPhotoWideId:Ljava/lang/String;
+
+    const/4 v2, 0x0
+    iput-object v2, p0, Lord;->patchPhotoLogicalId:Ljava/lang/String;
+    invoke-static {v2}, @HELPER@->isManualLensActive(Ljava/lang/Object;)Z
+    move-result v2
+    if-nez v2, :physical_camera
+    iget-object v2, p0, Lord;->patchPhotoRejectedLogicalId:Ljava/lang/String;
+    invoke-static {v0, v1, v2}, @COMPATIBILITY@->logicalRearPhotoCamera(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
+    move-result-object v2
+    if-eqz v2, :physical_camera
+
+    iput-object v2, p0, Lord;->patchPhotoLogicalId:Ljava/lang/String;
+    invoke-direct {p0}, Lord;->patchRemovePhotoLens()V
+    move-object v1, v2
+    const/4 v2, 0x0
+    iput-object v2, p0, Lord;->patchPhotoUltrawideId:Ljava/lang/String;
+    iput-boolean v2, p0, Lord;->patchPhotoUseUltrawide:Z
+    invoke-static {v1}, @COMPATIBILITY@->logPhotoAutoRoute(Ljava/lang/String;)V
+    goto :open_camera
+
+    :physical_camera
     invoke-static {v1}, @COMPATIBILITY@->photoUltrawideCamera(Ljava/lang/String;)Ljava/lang/String;
     move-result-object v2
     iput-object v2, p0, Lord;->patchPhotoUltrawideId:Ljava/lang/String;
@@ -140,12 +161,21 @@
 .method public final patchPhotoLensFailed(Lphp;)V
     .locals 2
 
-    iget-object v0, p0, Lord;->patchPhotoUltrawideId:Ljava/lang/String;
-    if-eqz v0, :done
     iget-object v1, p1, Lphp;->d:Lopc;
     if-eqz v1, :done
     iget-object v1, v1, Lopc;->a:Lvkq;
     iget-object v1, v1, Lvkq;->a:Ljava/lang/String;
+
+    iget-object v0, p0, Lord;->patchPhotoLogicalId:Ljava/lang/String;
+    invoke-virtual {v1, v0}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+    move-result v0
+    if-eqz v0, :check_ultrawide
+    iput-object v1, p0, Lord;->patchPhotoRejectedLogicalId:Ljava/lang/String;
+    return-void
+
+    :check_ultrawide
+    iget-object v0, p0, Lord;->patchPhotoUltrawideId:Ljava/lang/String;
+    if-eqz v0, :done
     invoke-virtual {v0, v1}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
     move-result v1
     if-eqz v1, :done

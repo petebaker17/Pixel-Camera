@@ -15,6 +15,7 @@ HDR_CAPTURE = f"L{HELPER_PACKAGE}/FairphoneHdrCaptureDiagnostics;"
 JPEG_DIAGNOSTICS = f"L{HELPER_PACKAGE}/FairphoneJpegDiagnostics;"
 PHOTO_ZOOM = f"L{HELPER_PACKAGE}/PhotoZoom;"
 CAMERA_REQUEST_KEY = "Landroid/hardware/camera2/CaptureRequest$Key;"
+CAMERA_RESULT_KEY = "Landroid/hardware/camera2/CaptureResult$Key;"
 GCAM_INIT_PARAMS = "Lcom/google/googlex/gcam/InitParams;"
 GCAM_METADATA = "Lcom/google/googlex/gcam/StaticMetadata;"
 GCAM_METADATA_VECTOR = "Lcom/google/googlex/gcam/StaticMetadataVector;"
@@ -117,6 +118,8 @@ def patch_fairphone(decoded, preview_version):
     patch_hdr_capture_diagnostics(decoded)
     patch_hdr_jpeg_handoff(decoded)
     patch_phase_detection_streams(primary)
+    patch_camera_configuration(primary)
+    patch_sensor_temperature(primary)
     patch_mode_switch_animation(secondary)
     patch_photo_lens_switch(primary)
     patch_native_photo_zoom(primary, secondary)
@@ -472,6 +475,57 @@ def patch_stabilization(primary):
     ), version_method)
 
 
+def patch_camera_configuration(primary):
+    # Revalidate camera IDs before the stock builders read characteristics
+    # and choose streams. On FP4, Night Sight needs the equivalent physical
+    # rear camera when its logical session drops the metering RAW stream.
+    config = primary / "phl.smali"
+    replace_once(config, "    .locals 19", (
+        "    .locals 19\n\n"
+        "    invoke-static/range {p1 .. p2}, Lphl;->patchConfigurationCamera(Lvkq;Ltfc;)Lvkq;\n"
+        "    move-result-object p1"
+    ), ".method public final a(Lvkq;Ltfc;)Lopc;")
+    with config.open("a", encoding="utf-8") as out:
+        out.write(f"""
+.method private static patchConfigurationCamera(Lvkq;Ltfc;)Lvkq;
+    .locals 2
+
+    sget-object v0, Ltfc;->j:Ltfc;
+    const/4 v1, 0x0
+    if-ne p1, v0, :select_camera
+    const/4 v1, 0x1
+
+    :select_camera
+    iget-object v0, p0, Lvkq;->a:Ljava/lang/String;
+    invoke-static {{v0, v1}}, {COMPATIBILITY}->cameraForConfiguration(Ljava/lang/String;Z)Ljava/lang/String;
+    move-result-object v1
+    invoke-virtual {{v0, v1}}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+    move-result v0
+    if-nez v0, :done
+    invoke-static {{v1}}, Lvkq;->b(Ljava/lang/String;)Lvkq;
+    move-result-object p0
+
+    :done
+    return-object p0
+.end method
+""")
+
+
+def patch_sensor_temperature(primary):
+    metadata = primary / "aais.smali"
+    store_key = f"    iput-object v0, p0, Laais;->e:{CAMERA_RESULT_KEY}"
+    replace_once(metadata, store_key, (
+        "    invoke-interface {p1}, Lvkn;->k()Lvkq;\n"
+        "    move-result-object v1\n"
+        "    iget-object v1, v1, Lvkq;->a:Ljava/lang/String;\n"
+        f"    invoke-static {{v1, v0}}, {COMPATIBILITY}->sensorTemperatureKey("
+        f"Ljava/lang/String;{CAMERA_RESULT_KEY}){CAMERA_RESULT_KEY}\n"
+        "    move-result-object v0\n\n" + store_key
+    ), ".method public constructor <init>(Lvkn;Lvko;Ladbq;)V")
+    get_key = f"    iget-object v2, v0, Laais;->e:{CAMERA_RESULT_KEY}"
+    replace_once(metadata, get_key, get_key + "\n\n    if-eqz v2, :cond_27")
+
+
 def patch_photo_lens_switch(primary):
     # Apply the selection before OneConfig reads Camera2 characteristics,
     # selects preview sizes and constructs a new Photo session.
@@ -496,6 +550,8 @@ def patch_photo_lens_switch(primary):
     replace_once(module, "# direct methods", (
         ".field private patchPhotoWideId:Ljava/lang/String;\n"
         ".field private patchPhotoUltrawideId:Ljava/lang/String;\n"
+        ".field private patchPhotoLogicalId:Ljava/lang/String;\n"
+        ".field private patchPhotoRejectedLogicalId:Ljava/lang/String;\n"
         ".field private patchPhotoUseUltrawide:Z\n"
         ".field private patchPhotoSwitchPending:Z\n\n\n"
         "# direct methods"
@@ -527,7 +583,8 @@ def patch_photo_lens_switch(primary):
     methods = Path(__file__).with_name("fairphone_photo_lens_113.smali").read_text(encoding="utf-8")
     with module.open("a", encoding="utf-8") as out:
         out.write("\n" + methods.replace("@COMPATIBILITY@", COMPATIBILITY)
-                  .replace("@PHOTO_ZOOM@", PHOTO_ZOOM))
+                  .replace("@PHOTO_ZOOM@", PHOTO_ZOOM)
+                  .replace("@HELPER@", HELPER))
 
     # Keep the user's main rear picture-size preference when the ultrawide
     # needs a different size from its own stream configuration.

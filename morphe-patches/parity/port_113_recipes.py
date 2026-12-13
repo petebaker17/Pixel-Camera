@@ -486,7 +486,66 @@ def patch_optional_pixel_paths(decoded):
     ), ".method public final synthetic a()Ljava/lang/Object;")
 
 
+def patch_default_look_menu(decoded):
+    primary = decoded / "smali"
+    secondary = decoded / "smali_classes2"
+    manager = secondary / "raf.smali"
+    default_looks = "    invoke-static {}, Lqwn;->g()Lyuu;\n\n    move-result-object v0"
+    replace_once(manager, default_looks, default_looks + (
+        f"\n\n    invoke-static {{v0}}, {HELPER}->appendCustomLooksToImmutableList(Lyuu;)Lyuu;\n"
+        "    move-result-object v0"
+    ), ".method public final d(Lqym;Lqym;Ltfc;)Lrax;")
+
+    # Append a UI-only action to the dropdown rows. It never enters Raf's
+    # selectable or persisted Look lists.
+    menu = secondary / "rie.smali"
+    build_rows = "    :cond_0\n    invoke-static {v5}, Lzek;->ac(Ljava/util/Collection;)Lyuu;"
+    replace_once(menu, build_rows, (
+        "    :cond_0\n"
+        "    invoke-interface {v5}, Ljava/util/List;->size()I\n"
+        "    move-result v4\n"
+        "    const/4 v10, 0x1\n"
+        "    if-le v4, v10, :look_rows_ready\n"
+        "    new-instance v4, Lrbh;\n"
+        "    sget-object v8, Lqya;->a:Lqya;\n"
+        "    const/4 v10, -0x1\n"
+        "    invoke-direct {v4, v8, v10}, Lrbh;-><init>(Lqym;I)V\n"
+        "    invoke-interface {v5, v4}, Ljava/util/Collection;->add(Ljava/lang/Object;)Z\n\n"
+        "    :look_rows_ready\n"
+        "    invoke-static {v5}, Lzek;->ac(Ljava/util/Collection;)Lyuu;"
+    ), ".method public final c(Lrax;)Lrbb;")
+    label = "    iget-object v0, p0, Lrbh;->a:Lqym;"
+    replace_once(primary / "rji.smali", label, (
+        "    iget v0, p0, Lrbh;->b:I\n"
+        "    if-ltz v0, :add_look_label\n"
+        + label + "\n"
+    ), ".method public static final z(Lrbh;Lbza;)Ljava/lang/String;")
+    replace_once(primary / "rji.smali", "    return-object p0", (
+        "    return-object p0\n\n"
+        "    :add_look_label\n"
+        '    const-string v0, "+ Add look"\n'
+        "    return-object v0"
+    ), ".method public static final z(Lrbh;Lbza;)Ljava/lang/String;")
+
+    action = "    :pswitch_9\n    check-cast p1, Lrbh;"
+    replace_once(secondary / "qvb.smali", action, action + (
+        "\n\n    iget v0, p1, Lrbh;->b:I\n"
+        "    if-gez v0, :select_default_look\n"
+        f"    invoke-static {{}}, {HELPER}->getApplicationContext()Landroid/content/Context;\n"
+        "    move-result-object v0\n"
+        f"    invoke-static {{v0}}, L{HELPER_PACKAGE}/TomteLutActivity;->launchFromLooks(Landroid/content/Context;)V\n"
+        "    sget-object v0, Ladtr;->a:Ladtr;\n"
+        "    return-object v0\n\n"
+        "    :select_default_look"
+    ), ".method public final a(Ljava/lang/Object;)Ljava/lang/Object;")
+    settings = decoded / "smali_classes3" / HELPER_PACKAGE / "TomteCameraSettings.smali"
+    replace_once(settings, (
+        f"    invoke-static {{v6}}, {HELPER}->addLutManagerPreference(Landroidx/preference/PreferenceCategory;)V\n\n"
+    ), "")
+
+
 def patch_recipe_capture(decoded):
+    patch_default_look_menu(decoded)
     patch_opencl_prewarming(decoded)
     patch_logical_camera_resolution(decoded)
     patch_hybrid_ae_support(decoded)

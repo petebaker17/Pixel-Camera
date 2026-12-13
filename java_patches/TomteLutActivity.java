@@ -52,6 +52,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 public final class TomteLutActivity extends Activity {
 
     private static final int REQ_PICK_CUBE = 4107;
+    private static final String EXTRA_OPEN_ADD = "open_add_look";
 
     private final ExecutorService mExecutor = Executors.newSingleThreadExecutor();
     private ScrollView mScrollView;
@@ -79,8 +80,16 @@ public final class TomteLutActivity extends Activity {
     private Typeface mFontBody;
 
     public static void launch(Context ctx) {
+        launch(ctx, false);
+    }
+
+    public static void launchFromLooks(Context ctx) {
+        launch(ctx, true);
+    }
+
+    private static void launch(Context ctx, boolean openAdd) {
         if (ctx == null) return;
-        Intent intent = new Intent(ctx, TomteLutActivity.class);
+        Intent intent = new Intent(ctx, TomteLutActivity.class).putExtra(EXTRA_OPEN_ADD, openAdd);
         if (!(ctx instanceof Activity)) {
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         }
@@ -344,6 +353,9 @@ public final class TomteLutActivity extends Activity {
 
         setContentView(root);
         refreshUi();
+        if (savedInstanceState == null && getIntent().getBooleanExtra(EXTRA_OPEN_ADD, false)) {
+            showImportOptions();
+        }
     }
 
     private View buildAddLookButton() {

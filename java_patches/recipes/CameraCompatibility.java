@@ -136,7 +136,14 @@ public final class CameraCompatibility {
         CameraCharacteristics info = camera(id);
         if (info == null) return format;
         var streams = info.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
-        if (streams == null || !streams.isOutputSupportedFor(ImageFormat.RAW_SENSOR)) return format;
+        if (streams == null) return format;
+        if (Integer.valueOf(CameraCharacteristics.LENS_FACING_FRONT)
+                .equals(info.get(CameraCharacteristics.LENS_FACING))
+                && streams.isOutputSupportedFor(ImageFormat.RAW10)) {
+            if (LOGGED_RAW_CONFIGS.add(id)) Log.i(TAG, "Using stock Camera2 RAW10 on front camera ID " + id);
+            return format;
+        }
+        if (!streams.isOutputSupportedFor(ImageFormat.RAW_SENSOR)) return format;
         if (LOGGED_RAW_CONFIGS.add(id)) Log.i(TAG, "Using Camera2 RAW_SENSOR on ID " + id);
         return ImageFormat.RAW_SENSOR;
     }
@@ -170,6 +177,10 @@ public final class CameraCompatibility {
     }
 
     public static String availableCameraForFacing(String id) {
+        return availableCameraForFacing(id, FAIRPHONE_4);
+    }
+
+    private static String availableCameraForFacing(String id, boolean preferEquivalentPhysical) {
         if (!FAIRPHONE) return id;
         CameraManager cameras = manager;
         CameraCharacteristics selected = camera(id);
@@ -177,7 +188,7 @@ public final class CameraCompatibility {
         try {
             String[] ids = cameras.getCameraIdList();
             boolean available = Arrays.asList(ids).contains(id) && readCamera(cameras, id) != null;
-            boolean preferPhysical = FAIRPHONE_4 && isLogical(selected)
+            boolean preferPhysical = preferEquivalentPhysical && isLogical(selected)
                     && Integer.valueOf(CameraCharacteristics.LENS_FACING_BACK)
                             .equals(selected.get(CameraCharacteristics.LENS_FACING));
             if (available && !preferPhysical) return id;
@@ -208,6 +219,58 @@ public final class CameraCompatibility {
 
     public static boolean useCameraZoomStops() {
         return FAIRPHONE;
+    }
+
+    public static String cameraForConfiguration(String id, boolean nightSight) {
+        return availableCameraForFacing(id, FAIRPHONE_4 && nightSight);
+    }
+
+    public static CaptureResult.Key<?> sensorTemperatureKey(String id, CaptureResult.Key<?> key) {
+        if (!FAIRPHONE) return key;
+        CameraCharacteristics info = camera(id);
+        if (info == null) return key;
+        try {
+            var available = info.getAvailableCaptureResultKeys();
+            if (available != null) {
+                for (CaptureResult.Key<?> candidate : available) {
+                    if (key.getName().equals(candidate.getName())) return candidate;
+                }
+                return null;
+            }
+        } catch (RuntimeException exception) {
+            Log.w(TAG, "Could not check sensor temperature result key for " + id, exception);
+        }
+        return key;
+    }
+
+    public static String logicalRearPhotoCamera(String requestedId, String wideId, String rejectedId) {
+        CameraManager cameras = manager;
+        if (!FAIRPHONE || cameras == null) return null;
+        try {
+            var ids = Arrays.asList(cameras.getCameraIdList());
+            if (ids.contains(requestedId) && !requestedId.equals(rejectedId)
+                    && supportsLogicalPhoto(readCamera(cameras, requestedId), requestedId, wideId)) return requestedId;
+            for (String id : ids) {
+                if (!id.equals(requestedId) && !id.equals(rejectedId)
+                        && supportsLogicalPhoto(readCamera(cameras, id), id, wideId)) return id;
+            }
+        } catch (CameraAccessException | RuntimeException exception) {
+            Log.w(TAG, "Could not check logical camera support for Photo Auto", exception);
+        }
+        return null;
+    }
+
+    private static boolean supportsLogicalPhoto(CameraCharacteristics info, String id, String wideId) {
+        if (info == null || !isLogical(info)
+                || !Integer.valueOf(CameraCharacteristics.LENS_FACING_BACK)
+                        .equals(info.get(CameraCharacteristics.LENS_FACING))) return false;
+        var cameras = info.getPhysicalCameraIds();
+        if (cameras.size() < 2 || (!id.equals(wideId) && !cameras.contains(wideId))) return false;
+        Range<Float> zoomRange = info.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE);
+        if (zoomRange == null || !(zoomRange.getLower() > 0f && zoomRange.getLower() < 1f)
+                || zoomRange.getUpper() < 1f || !Float.isFinite(zoomRange.getUpper())) return false;
+        var keys = info.getAvailableCaptureRequestKeys();
+        return keys != null && keys.contains(CaptureRequest.CONTROL_ZOOM_RATIO) && supportsPhotoFormats(info);
     }
 
     public static String cameraZoomStops(String id) {
@@ -278,7 +341,7 @@ public final class CameraCompatibility {
             int rearCount = 0;
             double otherRatio = 0;
             for (String cameraId : ids) {
-                CameraCharacteristics other = camera(cameraId);
+                CameraCharacteristics other = readCamera(cameras, cameraId);
                 if (!supportsPhysicalPhoto(other)) continue;
                 rearCount++;
                 if (!id.equals(cameraId)) otherRatio = focalRatio(other);
@@ -301,7 +364,7 @@ public final class CameraCompatibility {
         try {
             for (String id : cameras.getCameraIdList()) {
                 if (id.equals(mainId)) continue;
-                CameraCharacteristics candidate = camera(id);
+                CameraCharacteristics candidate = readCamera(cameras, id);
                 if (!supportsPhysicalPhoto(candidate) || !isRearUltrawide(id)) continue;
                 double ratio = focalRatio(candidate);
                 if (ratio > 0 && ratio < widest) {
@@ -327,9 +390,17 @@ public final class CameraCompatibility {
         Log.i(TAG, "Opening rear Photo camera ID " + id);
     }
 
+    public static void logPhotoAutoRoute(String id) {
+        Log.i(TAG, "Photo Auto uses Camera2 logical camera ID " + id);
+    }
+
     private static boolean supportsPhysicalPhoto(CameraCharacteristics info) {
         if (info == null || isLogical(info) || !Integer.valueOf(CameraCharacteristics.LENS_FACING_BACK)
                 .equals(info.get(CameraCharacteristics.LENS_FACING))) return false;
+        return supportsPhotoFormats(info);
+    }
+
+    private static boolean supportsPhotoFormats(CameraCharacteristics info) {
         var streams = info.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
         return streams != null && streams.isOutputSupportedFor(ImageFormat.JPEG)
                 && streams.isOutputSupportedFor(ImageFormat.YUV_420_888) && hasRaw(info);

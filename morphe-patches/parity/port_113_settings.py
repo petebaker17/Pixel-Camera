@@ -524,7 +524,6 @@ def patch_settings(decoded, stock_version, patch_version):
     :skip_max_brightness
 """
     prefs += add_category("pref_category_advanced_settings", "Advanced photo settings", PHOTO_CATEGORY, 1)
-    prefs += f"    invoke-static {{v6}}, {HELPER}->addLutManagerPreference({CATEGORY})V\n\n"
     prefs += add_list(
         "pref_camera_jpeg_quality_key", "JPEG Quality",
         "quality", ("Maximum (100%)", "High (98%)", "Camera default (95%)"), ("100", "98", "95"),
