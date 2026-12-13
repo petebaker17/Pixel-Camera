@@ -12,7 +12,7 @@
     if-ne v0, v1, :stock_camera
 
     iget-object v0, p1, Lvkq;->a:Ljava/lang/String;
-    invoke-static {v0}, @COMPATIBILITY@->availableCameraForFacing(Ljava/lang/String;)Ljava/lang/String;
+    invoke-static {v0}, @COMPATIBILITY@->widePhotoCamera(Ljava/lang/String;)Ljava/lang/String;
     move-result-object v1
     iput-object v1, p0, Lord;->patchPhotoWideId:Ljava/lang/String;
 
@@ -67,6 +67,7 @@
 
     const/4 v0, 0x0
     iput-boolean v0, p0, Lord;->patchPhotoSwitchPending:Z
+    iput v0, p0, Lord;->patchPhotoRequestedZoom:F
     iget-object v1, p0, Lord;->U:Lkow;
     iget-object v1, v1, Lkow;->patchPhotoZoom:Lcaw;
     invoke-interface {v1}, Lcaw;->a()Ljava/lang/Object;
@@ -84,7 +85,7 @@
 .end method
 
 .method private final patchUpdatePhotoLens()V
-    .locals 5
+    .locals 6
 
     const/4 v0, 0x0
     iput-boolean v0, p0, Lord;->patchPhotoSwitchPending:Z
@@ -115,11 +116,20 @@
     cmpg-float v4, v3, v4
     if-lez v4, :clear
 
+    iget v4, p0, Lord;->patchPhotoRequestedZoom:F
+    const/4 v5, 0x0
+    iput v5, p0, Lord;->patchPhotoRequestedZoom:F
+    move v5, v4
+    move v4, v2
+    move-object v2, v1
+    move-object v1, p0
     new-instance v0, @PHOTO_ZOOM@
-    invoke-direct {v0, p0, v3, v2}, @PHOTO_ZOOM@-><init>(Ljava/lang/Object;FZ)V
+    invoke-direct/range {v0 .. v5}, @PHOTO_ZOOM@-><init>(Ljava/lang/Object;Ljava/lang/String;FZF)V
     iget-object v1, p0, Lord;->U:Lkow;
+    move-object v2, v1
     iget-object v1, v1, Lkow;->patchPhotoZoom:Lcaw;
     invoke-interface {v1, v0}, Lcaw;->h(Ljava/lang/Object;)V
+    invoke-virtual {v2}, Lkow;->patchRestorePhotoZoom()V
     return-void
 
     :clear
@@ -127,13 +137,15 @@
     return-void
 .end method
 
-.method public final patchSwitchPhotoLens()V
+.method public final patchSwitchPhotoLens(ZF)Z
     .locals 2
 
     iget-boolean v0, p0, Lixd;->t:Z
     if-eqz v0, :done
     iget-boolean v0, p0, Lord;->patchPhotoSwitchPending:Z
-    if-nez v0, :done
+    if-nez v0, :handled
+    iget-boolean v0, p0, Lord;->patchPhotoUseUltrawide:Z
+    if-eq v0, p1, :done
     iget-object v0, p0, Lord;->n:Ljuz;
     invoke-virtual {v0}, Ljuz;->a()Lvky;
     move-result-object v0
@@ -149,13 +161,17 @@
 
     const/4 v0, 0x1
     iput-boolean v0, p0, Lord;->patchPhotoSwitchPending:Z
-    iget-boolean v1, p0, Lord;->patchPhotoUseUltrawide:Z
-    xor-int/lit8 v1, v1, 0x1
-    iput-boolean v1, p0, Lord;->patchPhotoUseUltrawide:Z
+    iput-boolean p1, p0, Lord;->patchPhotoUseUltrawide:Z
+    iput p2, p0, Lord;->patchPhotoRequestedZoom:F
     invoke-virtual {p0}, Lord;->hu()V
 
+    :handled
+    const/4 v0, 0x1
+    return v0
+
     :done
-    return-void
+    const/4 v0, 0x0
+    return v0
 .end method
 
 .method public final patchPhotoLensFailed(Lphp;)V
@@ -182,6 +198,7 @@
 
     const/4 v0, 0x0
     iput-boolean v0, p0, Lord;->patchPhotoUseUltrawide:Z
+    iput v0, p0, Lord;->patchPhotoRequestedZoom:F
     iget-object v1, p0, Lord;->L:Lihr;
     iget-object v1, v1, Lihr;->N:Liyf;
     iget-object v1, v1, Liyf;->e:Lcom/google/android/apps/camera/ui/layout/MainActivityLayout;

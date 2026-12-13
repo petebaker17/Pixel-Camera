@@ -35,6 +35,20 @@ public final class FairphoneCompatibility {
         return FP5;
     }
 
+    public static boolean usePlaneBackedRaw() {
+        return FP4;
+    }
+
+    public static boolean localMagicCaptureOnly() {
+        return FP4;
+    }
+
+    public static boolean enableLocalMagicCaptureFlag(String name) {
+        return localMagicCaptureOnly() && ("camera.comice_enabled".equals(name)
+                || "camera.comice_enabled_switch".equals(name)
+                || "camera.comice_aurora_shutter_button_enabled".equals(name));
+    }
+
     public static void logMergeProcessor(Object processor) {
         if (SUPPORTED_DEVICE) Log.i(TAG, "Google HDR+ merge processor " + processor);
     }

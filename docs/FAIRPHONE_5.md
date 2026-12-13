@@ -62,6 +62,16 @@ The startup traces and four longer device logs cover older preview builds throug
 
 On the FP4 running Android 15, the crash trace reaches the HDR+ post-merge thumbnail code in `libgcastartup.so` at `0x6e802e0`. This code samples the merged RAW image to build a diagnostic MakerNote thumbnail. Preview 1.1.35 checks the RAW view's CPU address before calling the thumbnail generator. If the address is absent, the shot follows GCam's existing continuation for an omitted thumbnail. An addressable RAW view still follows the original thumbnail path. The guard leaves RAW merge, finishing, and gallery output on their existing paths.
 
+## Fairphone 4 follow-up from the .44 log
+
+Both recorded Photo shots delivered nine nonzero RAW10 frames to Google HDR+. The second shot's first JPEG probe was already black before rotation and Classic Chrome. The FP4 patch now passes the Camera2 RAW image plane through GCam's existing RAW view and lifetime callback without supplying the extra native hardware-buffer handle. FP4 cannot load Google's AION buffer library. The original HDR+ merge and finishing path still processes the frames. Confirm the result by opening saved photos with Original and Classic Chrome at 1× and 0.6×.
+
+The OneCamera crash listed the same physical ID as both `WIDE` and `LOGICAL`. A direct rear session now records its actual lens role once. FP4's logical camera reports 1× as its minimum. Photo uses the stock pinch handler and zoom buttons to switch between the two exposed RAW cameras and carry the requested framing into the new session. Check both pinch directions and whether the session change causes a visible preview interruption.
+
+On FP4 the existing on-device Magic Capture route backs Google's original shutter button. Test a short recording with networking off and check the saved clip and photos.
+
+The log also shows repeated HAL stream configuration failures in Video, a Slow Motion profile selected at 30 fps, missing Google Photos and Wear integrations, and unavailable Tensor/OpenCL delegates. Video and high-speed profiles still need testing with the actual session output combination. The Android 15 log shows Google using software or OpenGL where its own fallback is available.
+
 ## Install and test
 
 1. Download `pixel-camera-fairphone-preview.mpp` from a [Fairphone 4 and 5 prerelease](https://github.com/petebaker17/Pixel-Camera/releases) and add it as a **local** Morphe source. Select the preview as the source for this patching run.

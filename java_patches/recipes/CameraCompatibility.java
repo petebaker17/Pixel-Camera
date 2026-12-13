@@ -197,7 +197,18 @@ public final class CameraCompatibility {
     }
 
     public static String availableCameraForFacing(String id) {
+        return availableCameraForFacing(id, false);
+    }
+
+    public static String widePhotoCamera(String id) {
         return availableCameraForFacing(id, FAIRPHONE_4);
+    }
+
+    public static boolean isDirectRearCamera(String id) {
+        if (!FAIRPHONE) return false;
+        CameraCharacteristics info = camera(id);
+        return info != null && !isLogical(info) && Integer.valueOf(CameraCharacteristics.LENS_FACING_BACK)
+                .equals(info.get(CameraCharacteristics.LENS_FACING));
     }
 
     private static String availableCameraForFacing(String id, boolean preferEquivalentPhysical) {
@@ -244,7 +255,8 @@ public final class CameraCompatibility {
     public static String cameraForConfiguration(String id, String mode) {
         if (!FAIRPHONE) return id;
         boolean preferPhysical = FAIRPHONE_4 && ("NIGHT_SIGHT".equals(mode) || "PORTRAIT".equals(mode)
-                || "VIDEO".equals(mode) || "SLOW_MOTION".equals(mode) || "VIDEO_NIGHT_SIGHT".equals(mode));
+                || "VIDEO".equals(mode) || "SLOW_MOTION".equals(mode) || "VIDEO_NIGHT_SIGHT".equals(mode)
+                || "COMICE".equals(mode));
         String selected = availableCameraForFacing(id, preferPhysical);
         if (LOGGED_CONFIGURATIONS.add(mode + ":" + id + ":" + selected)) {
             Log.i(TAG, "Camera2 configuration mode=" + mode + " requested=" + id + " selected=" + selected);

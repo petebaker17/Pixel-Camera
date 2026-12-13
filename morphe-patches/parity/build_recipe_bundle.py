@@ -134,13 +134,16 @@ def build(args):
             "raf", "rie", "rji", "qvb",
         ]
         if args.fairphone:
-            audited_classes += ["mvu", "pjc", "orb", "ord", "phl", "lmb", "knd", "kow", "klv", "jzt", "tj",
+            audited_classes += ["mvu", "pjc", "orb", "ord", "phl", "lmb", "knd", "kow", "kmz", "klv", "jzt", "tj",
+                                "nch", "ksv",
                                 "mzb", "aaio", "aaja", "aajb", "aajc", "aaed", "ohr", "qex", "qfh", "sou", "dfg", "li", "sb",
                                 "mxu", "mzx", "com/google/googlex/gcam/imageproc/Resample",
                                 "com/google/android/patch/cameralooks/TomteInitHelper",
                                 "com/google/android/apps/camera/app/CameraApp",
                                 "com/google/android/apps/camera/preview/bufferflinger/SurfaceControlBufferFlinger",
                                 "com/google/android/apps/camera/ui/modeswitcher/ModeSwitcher",
+                                "com/google/android/patch/cameralooks/PhotoZoom",
+                                "com/google/android/patch/cameralooks/TomteCaptureOptions",
                                 "com/google/android/patch/cameralooks/TomteCameraSettings",
                                 "com/google/android/apps/camera/keepalive/KeepAliveBroadcastReceiver"]
         subprocess.run([

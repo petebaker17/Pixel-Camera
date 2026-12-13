@@ -116,19 +116,101 @@ def patch_fairphone(decoded, preview_version):
     guard_android_framework_calls(primary, secondary)
     diagnose_native_camera_creation(primary / "mvu.smali")
     patch_hdr_capture_diagnostics(decoded)
+    patch_plane_backed_raw(primary)
     patch_hdr_jpeg_handoff(decoded)
     patch_preview_look_diagnostics(decoded)
     patch_phase_detection_streams(primary)
+    patch_physical_camera_roles(primary)
     patch_camera_configuration(primary)
     patch_video_configuration(decoded)
     patch_burst_exposure(primary)
     patch_sensor_temperature(primary)
     patch_mode_switch_animation(secondary)
+    patch_local_magic_capture(decoded)
     patch_photo_lens_switch(primary)
     patch_native_photo_zoom(primary, secondary)
     patch_stabilization(primary)
     patch_camera_sweep(primary)
     patch_diagnostics_entry(decoded)
+
+
+def patch_plane_backed_raw(primary):
+    # The Android payload wrapper already builds a RAW view from the image
+    # plane. On FP4 pass that view and its original lifetime callback without
+    # also offering an AHardwareBuffer to the unavailable AION import path.
+    wrap = "    invoke-interface {v0}, Lvpi;->h()Landroid/hardware/HardwareBuffer;"
+    replace_once(primary / "mwt.smali", wrap, (
+        f"    invoke-static {{}}, {FAIRPHONE}->usePlaneBackedRaw()Z\n"
+        "    move-result v10\n"
+        "    if-nez v10, :cond_19\n\n" + wrap
+    ), ".method public final q(Lmzd;Lvkq;ILvpd;Laado;Lvpi;Lvpi;Lvpi;Lvpi;Lymt;Lvpd;)V")
+
+
+def patch_physical_camera_roles(primary):
+    # A directly opened rear sensor may also appear in the stock list of
+    # physical RAW streams. Seed its physical role once in that case.
+    seed = "    sget-object v14, Lqfs;->a:Lqfs;"
+    replace_once(primary / "nch.smali", seed, seed + f"""
+
+    invoke-static {{v13}}, {COMPATIBILITY}->isDirectRearCamera(Ljava/lang/String;)Z
+    move-result v15
+    if-eqz v15, :primary_role_ready
+    sget-object v14, Lqfs;->b:Lqfs;
+    invoke-static {{v13}}, {COMPATIBILITY}->isRearUltrawide(Ljava/lang/String;)Z
+    move-result v15
+    if-eqz v15, :primary_role_ready
+    sget-object v14, Lqfs;->g:Lqfs;
+
+    :primary_role_ready""")
+    # The builder has already recorded the active physical sensor. Preserve
+    # the stock strict duplicate check for every other camera and caller.
+    facing = "    invoke-interface {p2}, Lvkn;->m()Lvky;"
+    replace_once(primary / "noj.smali", facing, f"""
+    invoke-interface {{p2}}, Lvkn;->k()Lvkq;
+    move-result-object v0
+    invoke-virtual {{v0, p1}}, Lvkq;->equals(Ljava/lang/Object;)Z
+    move-result v1
+    if-eqz v1, :stock_stream_role
+    iget-object v0, v0, Lvkq;->a:Ljava/lang/String;
+    invoke-static {{v0}}, {COMPATIBILITY}->isDirectRearCamera(Ljava/lang/String;)Z
+    move-result v0
+    if-eqz v0, :stock_stream_role
+    return-void
+
+    :stock_stream_role
+{facing}""".lstrip("\n"), ".method public static final M(Lqft;Lvkq;Lvkn;Lksv;Lqoc;ZZLyux;)V")
+
+
+def patch_local_magic_capture(decoded):
+    # Use the same stock shutter entry, launch mode and saved-media pipeline.
+    # The compatibility profile uses the existing on-device capture option.
+    flags = decoded / "smali_classes2/ksv.smali"
+    flag_name = "    iget-object v0, p1, Lkqg;->a:Ljava/lang/String;"
+    for method in ("n", "u"):
+        replace_once(flags, flag_name, flag_name + (
+            f"\n\n    invoke-static {{v0}}, {FAIRPHONE}->enableLocalMagicCaptureFlag(Ljava/lang/String;)Z\n"
+            "    move-result v1\n"
+            "    if-eqz v1, :stock_magic_capture_flag\n"
+            "    return v1\n\n"
+            "    :stock_magic_capture_flag"
+        ), f".method public final {method}(Lkqi;)Z")
+
+    helpers = decoded / "smali_classes3" / HELPER_PACKAGE
+    local_only = f"    invoke-static {{}}, {FAIRPHONE}->localMagicCaptureOnly()Z\n"
+    replace_once(helpers / "TomteCaptureOptions.smali", "    .locals 4", (
+        "    .locals 4\n\n" + local_only
+        + "    move-result v0\n"
+        "    if-eqz v0, :read_local_preference\n"
+        "    return v0\n\n"
+        "    :read_local_preference"
+    ), ".method private static isLocalMagicCapture(Landroid/content/Context;)Z")
+    # On FP4 local capture is always selected, so the preference cannot
+    # offer an off state. Other devices keep the existing switch.
+    category = '    const-string v2, "pref_category_comice"'
+    replace_once(helpers / "TomteCameraSettings.smali", category, local_only + (
+        "    move-result v2\n"
+        "    if-nez v2, :video\n\n" + category
+    ))
 
 
 def patch_hdr_jpeg_handoff(decoded):
@@ -851,7 +933,8 @@ def patch_photo_lens_switch(primary):
         ".field private patchPhotoLogicalId:Ljava/lang/String;\n"
         ".field private patchPhotoRejectedLogicalId:Ljava/lang/String;\n"
         ".field private patchPhotoUseUltrawide:Z\n"
-        ".field private patchPhotoSwitchPending:Z\n\n\n"
+        ".field private patchPhotoSwitchPending:Z\n"
+        ".field private patchPhotoRequestedZoom:F\n\n"
         "# direct methods"
     ))
     replace_once(module, "    .locals 2", (
@@ -923,11 +1006,52 @@ def patch_native_photo_zoom(primary, secondary):
         "    iput-object v0, p0, Lkow;->patchPhotoZoom:Lcaw;"
     ))
 
+    gesture = ".method public final b(F)V"
+    stock_zoom = "    iget v3, v0, Lkmz;->a:F"
+    replace_once(coordinator, stock_zoom, (
+        "    invoke-virtual {v1, v0}, Lknd;->patchSyncPinchZoom(Lkmz;)V\n\n" + stock_zoom
+    ), gesture)
+    clamp = "    invoke-static {v3, v4, v2}, Ladyd;->f(FFF)F"
+    replace_once(coordinator, clamp, (
+        "    invoke-virtual {v1, v3}, Lknd;->patchPinchHandoff(F)Z\n"
+        "    move-result v5\n"
+        "    if-nez v5, :goto_0\n\n" + clamp
+    ), gesture)
+    with coordinator.open("a", encoding="utf-8") as out:
+        out.write("""
+.method public final patchRestorePhotoZoom()V
+    .locals 2
+    iget-object v0, p0, Lkow;->a:Ljava/util/List;
+    invoke-interface {v0}, Ljava/util/List;->iterator()Ljava/util/Iterator;
+    move-result-object v0
+
+    :next
+    invoke-interface {v0}, Ljava/util/Iterator;->hasNext()Z
+    move-result v1
+    if-eqz v1, :done
+    invoke-interface {v0}, Ljava/util/Iterator;->next()Ljava/lang/Object;
+    move-result-object v1
+    check-cast v1, Lkmz;
+    iget-object v1, v1, Lkmz;->b:Lknd;
+    invoke-virtual {v1}, Lknd;->patchRestorePhotoZoom()V
+    goto :next
+
+    :done
+    return-void
+.end method
+""")
+    replace_once(primary / "kmz.smali", "# direct methods",
+                 f".field public patchPinchCamera:{PHOTO_ZOOM}\n\n# direct methods")
+
     model = primary / "knd.smali"
     replace_once(model, ".implements Lsqa;", ".implements Lsqa;\n.implements Ladxj;")
     replace_once(model, "# direct methods", ".field private final patchZoomCoordinator:Lkow;\n\n\n# direct methods")
     connect = "    iget-object v9, v6, Lkow;->a:Ljava/util/List;"
     replace_once(model, connect, "    iput-object v6, v0, Lknd;->patchZoomCoordinator:Lkow;\n\n" + connect)
+    zoom_ready = "    iput-boolean v13, v0, Lknd;->Q:Z"
+    replace_once(model, zoom_ready, zoom_ready + (
+        "\n\n    invoke-virtual {v0}, Lknd;->patchRestorePhotoZoom()V"
+    ), ".method public final o(Lkli;)V")
     scale_label = (
         "    invoke-static/range {v2 .. v8}, Lhml;->B(FFFFLkmh;Lqoc;Landroid/util/Range;)F\n\n"
         "    move-result p0"
