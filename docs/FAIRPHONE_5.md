@@ -26,6 +26,10 @@ The continuous 1.1.26 trace reaches the viewfinder and the HDR+ shutter path. On
 
 The same trace starts the AVC and audio codec configuration in Video and Slow Motion. `ped.a` then attempts to build a request with a null lookahead EIS key before the camcorder can submit frames. Version 1.1.27 uses the existing empty request modifier when that vendor key is absent. The stock stabilization controls and codec setup remain available. Photo saving, Night Sight, recording, and front-camera recovery still need verification on the FP4.
 
+### 1.1.28 zoom controls
+
+Quick zoom uses the active Camera2 session's range and focal lengths. A session with a single optical stop shows a 2× digital shortcut when it supports that ratio. On FP4, the direct rear session can only zoom with the sensor it opens. Pixel Camera's manual-lens range conversion now maps a single-value input range to a finite zoom value. The `PixelCameraFairphone` log reports the active ID, supported range, and quick stops.
+
 ### Earlier preview builds
 
 The startup traces and four longer device logs cover older preview builds through 1.1.24. The 1.1.26 build checks the patched 11.3 bytecode. Preview, file saving and image quality still need verification on the Fairphone itself.

@@ -33,6 +33,7 @@ public final class CameraCompatibility {
     private static final ConcurrentHashMap<String, CameraCharacteristics> CAMERAS =
             new ConcurrentHashMap<>();
     private static final Set<String> LOGGED_RAW_CONFIGS = ConcurrentHashMap.newKeySet();
+    private static final Set<String> LOGGED_ZOOM_CAMERAS = ConcurrentHashMap.newKeySet();
     private static volatile CameraManager manager;
     private static volatile boolean hasPixelEisRegion;
     private static volatile String knownPublicIds = "";
@@ -186,23 +187,28 @@ public final class CameraCompatibility {
         }
     }
 
-    public static boolean useOpticalZoomStops() {
+    public static boolean useCameraZoomStops() {
         return FAIRPHONE;
     }
 
-    public static String opticalZoomStops(String id) {
-        if (!useOpticalZoomStops()) return null;
-        CameraCharacteristics logical = camera(id);
-        if (logical == null) return null;
-        Range<Float> range = logical.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE);
-        if (range == null) return "1.0";
-        double reference = focalRatio(logical);
+    public static String cameraZoomStops(String id) {
+        if (!useCameraZoomStops()) return null;
+        CameraCharacteristics active = camera(id);
+        if (active == null) return null;
+        Range<Float> range = active.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE);
+        if (range == null || !(range.getLower() > 0f && range.getLower() <= 1f)
+                || !(range.getUpper() >= 1f && Float.isFinite(range.getUpper()))) {
+            Float cropZoom = active.get(CameraCharacteristics.SCALER_AVAILABLE_MAX_DIGITAL_ZOOM);
+            float upper = cropZoom != null && Float.isFinite(cropZoom) ? Math.max(1f, cropZoom) : 1f;
+            range = new Range<>(1f, upper);
+        }
+        double reference = focalRatio(active);
         NavigableSet<Float> stops = new TreeSet<>();
-        stops.add(range.clamp(1f));
-        if (Double.isFinite(reference)) {
-            for (String physicalId : logical.getPhysicalCameraIds()) {
+        stops.add(1f);
+        if (reference > 0 && Double.isFinite(reference)) {
+            for (String physicalId : active.getPhysicalCameraIds()) {
                 CameraCharacteristics physical = camera(physicalId);
-                if (physical == null || !sameFacing(logical, physical)) continue;
+                if (physical == null || !sameFacing(active, physical)) continue;
                 float ratio = (float) (focalRatio(physical) / reference);
                 if (!Float.isFinite(ratio) || ratio < range.getLower() - 0.05f
                         || ratio > range.getUpper() + 0.05f || Math.abs(ratio - 1f) < 0.1f) continue;
@@ -214,8 +220,14 @@ public final class CameraCompatibility {
             // or focal lengths are unavailable to the app.
             stops.add(range.clamp(Math.round(range.getLower() * 10f) / 10f));
         }
+        // A single optical stop can still have useful digital zoom. The maximum
+        // crop factor belongs on the slider, not on a lens shortcut.
+        if (stops.size() == 1 && range.contains(2f)) stops.add(2f);
         StringJoiner presets = new StringJoiner(",");
         for (float ratio : stops) presets.add(Float.toString(ratio));
+        if (LOGGED_ZOOM_CAMERAS.add(id)) {
+            Log.i(TAG, "Camera2 zoom ID " + id + " range=" + range + " stops=" + presets);
+        }
         return presets.toString();
     }
 

@@ -373,11 +373,11 @@ def patch_camera_topology(decoded):
         "    :camera_id_selected"
     ), ".method public final e(Lvky;)Lvkq;")
 
-    # Fairphone lenses use Camera2's optical stops. The stock slider still
-    # supplies the full digital zoom range.
+    # The active Camera2 session supplies the quick stops. Pixel Camera still
+    # sets the continuous zoom range for each mode.
     zoom_presets = "    iget-object v5, v0, Lkle;->F:Ljava/lang/String;"
     replace_once(primary / "kle.smali", zoom_presets, zoom_presets + (
-        f"\n\n    invoke-static {{}}, {COMPATIBILITY}->useOpticalZoomStops()Z\n"
+        f"\n\n    invoke-static {{}}, {COMPATIBILITY}->useCameraZoomStops()Z\n"
         "    move-result v12\n"
         "    if-eqz v12, :zoom_stops_ready\n"
         "    iget-object v12, v0, Lkle;->m:Luvs;\n"
@@ -390,12 +390,23 @@ def patch_camera_topology(decoded):
         "    move-result-object v12\n"
         "    if-eqz v12, :zoom_stops_ready\n"
         "    iget-object v12, v12, Lvkq;->a:Ljava/lang/String;\n"
-        f"    invoke-static {{v12}}, {COMPATIBILITY}->opticalZoomStops(Ljava/lang/String;)Ljava/lang/String;\n"
+        f"    invoke-static {{v12}}, {COMPATIBILITY}->cameraZoomStops(Ljava/lang/String;)Ljava/lang/String;\n"
         "    move-result-object v12\n"
         "    if-eqz v12, :zoom_stops_ready\n"
         "    move-object v5, v12\n"
         "    :zoom_stops_ready"
     ), ".method public final f(Lkou;)V")
+
+    # Manual lens selection uses this conversion in both directions. A
+    # single-value input range maps to the start of the output range.
+    scale = "    mul-float/2addr p0, v0\n\n    div-float/2addr p0, v1"
+    replace_once(primary / "hml.smali", scale, (
+        "    const/4 p2, 0x0\n\n"
+        "    cmpl-float p2, v1, p2\n\n"
+        "    if-nez p2, :zoom_range_has_width\n\n"
+        "    return p1\n\n"
+        "    :zoom_range_has_width\n" + scale
+    ), ".method public static G(FLandroid/util/Range;Landroid/util/Range;)F")
 
     # Identify physical lenses consistently in sensor and per-frame metadata.
     role_lookup = "    :cond_2\n    invoke-interface {p0}, Lvkn;->v()Ljava/util/List;"

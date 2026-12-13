@@ -130,7 +130,7 @@ def build(args):
         audited_classes = [
             "mtm", "mwt", "rrw", "osr", "qco", "ppc", "qow", "ksv", "ndu", "noj", "jbw", "aais",
             "vgd", "ufz", "jek", "eah", "fvt", "mg", "aenb", "tn", "vac", "kle", "iio", "qsz", "xct",
-            "mus", "lxm", "msb", "qtv", "ped", "qdc",
+            "mus", "lxm", "msb", "qtv", "ped", "qdc", "hml",
         ]
         if args.fairphone:
             audited_classes += ["mvu", "pjc", "com/google/android/apps/camera/app/CameraApp"]
