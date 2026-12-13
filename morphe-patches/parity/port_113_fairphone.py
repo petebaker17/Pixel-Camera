@@ -1195,10 +1195,11 @@ def patch_photo_zoom_slider(primary, model, coordinator):
         "    if-nez v0, :cond_8\n\n" + submit
     ))
     next_stop = "    if-nez v3, :cond_4\n\n    invoke-virtual {v9}, Ljava/lang/Float;->floatValue()F"
+    # At the merge, v4 still holds the next zoom stop as a boxed Float.
     replace_once(coordinator, next_stop, (
         "    invoke-virtual {v2, v13}, Lknd;->patchSliderHandoff(F)Z\n"
-        "    move-result v4\n"
-        "    if-nez v4, :goto_0\n"
+        "    move-result v5\n"
+        "    if-nez v5, :goto_0\n"
         "    if-nez v3, :cond_4\n\n    invoke-virtual {v9}, Ljava/lang/Float;->floatValue()F"
     ))
 

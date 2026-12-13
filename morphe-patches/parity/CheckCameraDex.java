@@ -61,19 +61,29 @@ class CheckCameraDex {
         String opcode = dexInstruction.getOpcode().name;
         if (opcode.startsWith("iget") || opcode.startsWith("iput")) {
             var registers = (TwoRegisterInstruction) dexInstruction;
-            var receiver = instruction.getPreInstructionRegisterType(registers.getRegisterB());
-            if (receiver.category == RegisterType.CONFLICTED) return "conflicting instance-field receiver";
+            return referenceError(instruction, registers.getRegisterB());
         }
         if (dexInstruction instanceof ReferenceInstruction reference
                 && reference.getReference() instanceof MethodReference method
-                && "<init>".equals(method.getName())) {
+                && opcode.startsWith("invoke-") && !opcode.startsWith("invoke-static")) {
             int register = dexInstruction instanceof FiveRegisterInstruction compact
                     ? compact.getRegisterC() : ((RegisterRangeInstruction) dexInstruction).getStartRegister();
-            var receiver = instruction.getPreInstructionRegisterType(register);
-            if (receiver.category != RegisterType.UNINIT_REF && receiver.category != RegisterType.UNINIT_THIS) {
-                return "constructor receiver v" + register + " is " + receiver + ", expected uninitialized reference";
+            if ("<init>".equals(method.getName())) {
+                var receiver = instruction.getPreInstructionRegisterType(register);
+                if (receiver.category != RegisterType.UNINIT_REF && receiver.category != RegisterType.UNINIT_THIS) {
+                    return "constructor receiver v" + register + " is " + receiver + ", expected uninitialized reference";
+                }
             }
+            return referenceError(instruction, register);
         }
         return null;
+    }
+
+    private static String referenceError(AnalyzedInstruction instruction, int register) {
+        var receiver = instruction.getPreInstructionRegisterType(register);
+        return switch (receiver.category) {
+            case RegisterType.REFERENCE, RegisterType.NULL, RegisterType.UNINIT_REF, RegisterType.UNINIT_THIS -> null;
+            default -> "receiver v" + register + " is " + receiver + ", expected a reference";
+        };
     }
 }
