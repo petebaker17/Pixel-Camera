@@ -672,14 +672,25 @@ def patch_camera_configuration(primary):
 
 def patch_video_configuration(decoded):
     # Video picks its CameraGraph ID independently of the still-photo config.
-    # Resolve it before the profile and stream sizes are selected.
+    # Resolve it before profile selection, once the stock mode is initialized.
+    # The UI also queries this selector before the first module starts.
     selector = decoded / "smali/lmb.smali"
     replace_once(selector, "    .locals 3", "    .locals 4", ".method public final c()Lvkq;")
     replace_once(selector, "    move-result-object p0\n\n    return-object p0", f"""    move-result-object v1
     if-eqz v1, :camera_selected
 
+    invoke-static {{}}, {FAIRPHONE}->isSupportedDevice()Z
+    move-result v0
+    if-eqz v0, :camera_selected
+
+    iget-object v0, p0, Llmb;->f:Ljava/lang/Object;
+    check-cast v0, Ljmx;
+    iget-object v0, v0, Ljmx;->a:Ltfc;
+    if-eqz v0, :camera_selected
+
     invoke-virtual {{p0}}, Llmb;->b()Ltfc;
     move-result-object v0
+    if-eqz v0, :camera_selected
     invoke-virtual {{v0}}, Ljava/lang/Enum;->name()Ljava/lang/String;
     move-result-object v0
     iget-object v2, v1, Lvkq;->a:Ljava/lang/String;

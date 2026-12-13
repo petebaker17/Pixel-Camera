@@ -161,10 +161,16 @@ public final class CameraCompatibility {
             if (FAIRPHONE_4 && hasEisRegion(info)) hasPixelEisRegion = true;
             try {
                 var streams = info.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
-                String highSpeed = streams == null ? "[]" : Arrays.toString(streams.getHighSpeedVideoSizes());
+                StringJoiner highSpeed = new StringJoiner(", ", "[", "]");
+                if (streams != null) {
+                    for (var size : streams.getHighSpeedVideoSizes()) {
+                        highSpeed.add(size + "=" + Arrays.toString(streams.getHighSpeedVideoFpsRangesFor(size)));
+                    }
+                }
                 Log.i(TAG, "Camera2 topology ID " + id + " physical=" + info.getPhysicalCameraIds()
                         + " zoom=" + info.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE)
-                        + " highSpeedSizes=" + highSpeed);
+                        + " highSpeedFpsBySize=" + highSpeed
+                        + " aeFps=" + Arrays.toString(info.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)));
             } catch (RuntimeException exception) {
                 Log.w(TAG, "Could not read optional Camera2 topology for ID " + id, exception);
             }
