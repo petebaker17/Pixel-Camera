@@ -8,7 +8,7 @@ from port_113_features import HELPER, HELPER_PACKAGE, replace_once
 FAIRPHONE_SOURCES = Path(__file__).resolve().parents[2] / "java_patches" / "fairphone"
 FAIRPHONE = f"L{HELPER_PACKAGE}/FairphoneCompatibility;"
 COMPATIBILITY = f"L{HELPER_PACKAGE}/CameraCompatibility;"
-PHOTO_LENS_BUTTON = f"L{HELPER_PACKAGE}/PhotoLensButton;"
+PHOTO_ZOOM = f"L{HELPER_PACKAGE}/PhotoZoom;"
 CAMERA_REQUEST_KEY = "Landroid/hardware/camera2/CaptureRequest$Key;"
 GCAM_INIT_PARAMS = "Lcom/google/googlex/gcam/InitParams;"
 GCAM_METADATA = "Lcom/google/googlex/gcam/StaticMetadata;"
@@ -101,6 +101,7 @@ def patch_fairphone(decoded, preview_version):
     guard_android_framework_calls(secondary)
     diagnose_native_camera_creation(primary / "mvu.smali")
     patch_photo_lens_switch(primary)
+    patch_native_photo_zoom(primary, secondary)
 
 
 def patch_photo_lens_switch(primary):
@@ -124,20 +125,16 @@ def patch_photo_lens_switch(primary):
     ), ".method public final fl(Ljava/lang/Object;)Ljava/lang/Object;")
 
     module = primary / "ord.smali"
-    replace_once(module, ".implements Lmlq;", ".implements Lmlq;\n.implements Landroid/view/View$OnClickListener;")
     replace_once(module, "# direct methods", (
+        ".field private patchPhotoWideId:Ljava/lang/String;\n"
         ".field private patchPhotoUltrawideId:Ljava/lang/String;\n"
         ".field private patchPhotoUseUltrawide:Z\n"
-        f".field private patchPhotoLensButton:{PHOTO_LENS_BUTTON}\n\n\n"
+        ".field private patchPhotoSwitchPending:Z\n\n\n"
         "# direct methods"
     ))
     replace_once(module, "    .locals 2", (
         "    .locals 2\n\n    invoke-direct {p0}, Lord;->patchRemovePhotoLens()V"
     ), ".method protected final ht()V")
-    closing = "    invoke-virtual {v6}, Lorg;->close()V"
-    replace_once(module, closing, (
-        "    invoke-direct {v0}, Lord;->patchRemovePhotoLens()V\n\n" + closing
-    ), ".method public final d(Lphp;Loqr;Ladvm;)Ljava/lang/Object;")
     reuse = '    const-string v0, "Reusing existing camera."'
     replace_once(module, reuse, (
         "    invoke-virtual {v0}, Lord;->c()Lphp;\n"
@@ -156,13 +153,13 @@ def patch_photo_lens_switch(primary):
     methods = Path(__file__).with_name("fairphone_photo_lens_113.smali").read_text(encoding="utf-8")
     with module.open("a", encoding="utf-8") as out:
         out.write("\n" + methods.replace("@COMPATIBILITY@", COMPATIBILITY)
-                  .replace("@LENS_BUTTON@", PHOTO_LENS_BUTTON))
+                  .replace("@PHOTO_ZOOM@", PHOTO_ZOOM))
 
     # Keep the user's main rear picture-size preference when the ultrawide
     # needs a different size from its own stream configuration.
     preference_write = "    invoke-virtual {v12, v13, v3}, Lrgu;->j(Ljava/lang/String;Ljava/lang/String;)V"
     replace_once(primary / "phl.smali", preference_write, (
-        f"    invoke-static {{}}, {COMPATIBILITY}->supportsPhotoLensSwitch()Z\n"
+        f"    invoke-static {{}}, {COMPATIBILITY}->useCameraZoomStops()Z\n"
         "    move-result v5\n"
         "    if-eqz v5, :save_picture_size\n"
         "    move-object/from16 v5, p2\n"
@@ -176,6 +173,64 @@ def patch_photo_lens_switch(primary):
         "    :save_picture_size\n" + preference_write + "\n\n"
         "    :picture_size_ready"
     ), ".method public final a(Lvkq;Ltfc;)Lopc;")
+
+
+def patch_native_photo_zoom(primary, secondary):
+    # Share the active Photo lens with the existing zoom view models through
+    # their stock coordinator. Compose observes session changes on this state.
+    coordinator = primary / "kow.smali"
+    replace_once(coordinator, "# direct methods", ".field public final patchPhotoZoom:Lcaw;\n\n\n# direct methods")
+    registration = "    iput-object v0, p0, Lkow;->a:Ljava/util/List;"
+    replace_once(coordinator, registration, registration + (
+        "\n\n    new-instance v0, Lcbg;\n"
+        "    const/4 v1, 0x0\n"
+        "    sget-object v2, Lcby;->c:Lcby;\n"
+        "    invoke-direct {v0, v1, v2}, Lccq;-><init>(Ljava/lang/Object;Lccr;)V\n"
+        "    iput-object v0, p0, Lkow;->patchPhotoZoom:Lcaw;"
+    ))
+
+    model = primary / "knd.smali"
+    replace_once(model, ".implements Lsqa;", ".implements Lsqa;\n.implements Ladxj;")
+    replace_once(model, "# direct methods", ".field private final patchZoomCoordinator:Lkow;\n\n\n# direct methods")
+    connect = "    iget-object v9, v6, Lkow;->a:Ljava/util/List;"
+    replace_once(model, connect, "    iput-object v6, v0, Lknd;->patchZoomCoordinator:Lkow;\n\n" + connect)
+    scale_label = (
+        "    invoke-static/range {v2 .. v8}, Lhml;->B(FFFFLkmh;Lqoc;Landroid/util/Range;)F\n\n"
+        "    move-result p0"
+    )
+    replace_once(model, scale_label, scale_label.removesuffix("p0") + (
+        "v2\n\n    invoke-direct {p0, v2}, Lknd;->patchZoomDisplayRatio(F)F\n"
+        "    move-result p0"
+    ), ".method public final G(FI)Ljava/lang/String;")
+    methods = Path(__file__).with_name("fairphone_photo_zoom_113.smali").read_text(encoding="utf-8")
+    with model.open("a", encoding="utf-8") as out:
+        out.write("\n" + methods.replace("@PHOTO_ZOOM@", PHOTO_ZOOM))
+
+    # The stock toggle row renders these labels and sends a button index. The
+    # view model still owns its original digital stops, slider and zoom range.
+    row = secondary / "klv.smali"
+    replace_once(row, (
+        "    iget-object v0, p0, Lknd;->T:Lcjh;\n\n"
+        "    invoke-virtual {p0}, Lknd;->e()I\n\n"
+        "    move-result v1\n\n"
+        "    iget-object v2, p0, Lknd;->ad:Ladxj;"
+    ), (
+        "    invoke-virtual {p0}, Lknd;->patchZoomLabels()Lcjh;\n"
+        "    move-result-object v0\n\n"
+        "    invoke-virtual {p0}, Lknd;->patchZoomIndex()I\n"
+        "    move-result v1\n\n"
+        "    move-object v2, p0"
+    ))
+    transition = primary / "jzt.smali"
+    for register in ("v3", "v4", "v2"):
+        replace_once(transition, f"    iget-object {register}, v1, Lknd;->T:Lcjh;", (
+            "    invoke-virtual {v1}, Lknd;->patchZoomLabels()Lcjh;\n"
+            f"    move-result-object {register}"
+        ))
+    for register in ("v10", "v7"):
+        replace_once(transition, f"    invoke-virtual {{v1}}, Lknd;->e()I\n\n    move-result {register}", (
+            f"    invoke-virtual {{v1}}, Lknd;->patchZoomIndex()I\n\n    move-result {register}"
+        ), ".method public static final i(Lknd;Laib;FLcla;Lbza;I)V")
 
 
 def allow_fairphone_tuning_fallback(init):

@@ -234,10 +234,11 @@ public final class CameraCompatibility {
     public static boolean isRearUltrawide(String id) {
         if (!FAIRPHONE) return false;
         CameraCharacteristics physical = camera(id);
-        if (physical == null) return false;
+        if (!supportsPhysicalPhoto(physical)) return false;
+        double candidate = focalRatio(physical);
+        if (!Double.isFinite(candidate) || candidate <= 0) return false;
         for (CameraCharacteristics logical : CAMERAS.values()) {
             if (!logical.getPhysicalCameraIds().contains(id) || !sameFacing(logical, physical)) continue;
-            double candidate = focalRatio(physical);
             boolean wider = false;
             for (String otherId : logical.getPhysicalCameraIds()) {
                 CameraCharacteristics other = camera(otherId);
@@ -248,16 +249,29 @@ public final class CameraCompatibility {
             }
             if (wider) return true;
         }
-        // The FP4 vendor stack can omit the physical relationship during startup.
-        return FAIRPHONE_4 && "2".equals(id);
-    }
-
-    public static boolean supportsPhotoLensSwitch() {
-        return FAIRPHONE_4;
+        // Some HALs omit the relationship. Infer the role when there are only
+        // two independently usable rear cameras with clearly different optics.
+        CameraManager cameras = manager;
+        if (cameras == null) return false;
+        try {
+            var ids = Arrays.asList(cameras.getCameraIdList());
+            if (!ids.contains(id)) return false;
+            int rearCount = 0;
+            double otherRatio = 0;
+            for (String cameraId : ids) {
+                CameraCharacteristics other = camera(cameraId);
+                if (!supportsPhysicalPhoto(other)) continue;
+                rearCount++;
+                if (!id.equals(cameraId)) otherRatio = focalRatio(other);
+            }
+            return rearCount == 2 && Double.isFinite(otherRatio) && candidate < otherRatio * 0.85;
+        } catch (CameraAccessException | RuntimeException ignored) {
+            return false;
+        }
     }
 
     public static String photoUltrawideCamera(String mainId) {
-        if (!supportsPhotoLensSwitch()) return null;
+        if (!FAIRPHONE) return null;
         CameraManager cameras = manager;
         CameraCharacteristics main = camera(mainId);
         if (cameras == null || !supportsPhysicalPhoto(main)) return null;
@@ -280,6 +294,18 @@ public final class CameraCompatibility {
             Log.w(TAG, "Could not enumerate rear Photo lenses", e);
         }
         return ultrawide;
+    }
+
+    public static float photoUltrawideRatio(String mainId, String ultrawideId) {
+        CameraCharacteristics main = camera(mainId);
+        CameraCharacteristics ultrawide = camera(ultrawideId);
+        if (main == null || ultrawide == null) return 0f;
+        double ratio = focalRatio(ultrawide) / focalRatio(main);
+        return ratio > 0 && ratio < 1 ? (float) ratio : 0f;
+    }
+
+    public static void logPhotoRoute(String id) {
+        Log.i(TAG, "Opening rear Photo camera ID " + id);
     }
 
     private static boolean supportsPhysicalPhoto(CameraCharacteristics info) {

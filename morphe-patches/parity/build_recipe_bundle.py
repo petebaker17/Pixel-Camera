@@ -133,7 +133,8 @@ def build(args):
             "mus", "lxm", "msb", "qtv", "ped", "qdc", "hml",
         ]
         if args.fairphone:
-            audited_classes += ["mvu", "pjc", "orb", "ord", "phl", "com/google/android/apps/camera/app/CameraApp"]
+            audited_classes += ["mvu", "pjc", "orb", "ord", "phl", "knd", "kow", "klv", "jzt",
+                                "com/google/android/apps/camera/app/CameraApp"]
         subprocess.run([
             args.java, "--class-path", args.patcher, Path(__file__).with_name("CheckCameraDex.java"),
             result_path, *(f"L{name};" for name in audited_classes),

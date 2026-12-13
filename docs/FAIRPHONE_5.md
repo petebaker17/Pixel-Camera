@@ -34,6 +34,10 @@ Quick zoom uses the active Camera2 session's range and focal lengths. A session 
 
 On FP4, **Ultrawide** appears beside the zoom controls when Camera2 exposes an independently openable rear ultrawide with JPEG, YUV, and RAW output. Tap **Wide** to return. Pixel Camera closes the old session and builds the new one from the chosen camera's sensor metadata and stream sizes. Both lenses use the existing GCam Bayer capture and processing path. If the ultrawide session fails to open, the app reports it and retries the wide sensor. The `PixelCameraFairphone` log records which rear camera Photo opens.
 
+### 1.1.30 lenses in the stock Photo zoom row
+
+The Photo zoom row derives the ultrawide stop from Camera2 focal lengths and sensor sizes and uses **1×** for the main lens. Tapping either stop opens the corresponding physical RAW session when the phone exposes both sensors directly. The stock zoom slider controls digital zoom on the active sensor. An existing logical multi-camera session handles its own lens transitions.
+
 ### Earlier preview builds
 
 The startup traces and four longer device logs cover older preview builds through 1.1.24. The 1.1.26 build checks the patched 11.3 bytecode. Preview, file saving and image quality still need verification on the Fairphone itself.
