@@ -12,6 +12,7 @@ from port_113_features import HELPER, HELPER_PACKAGE, GCAM, replace_once
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 CAPTURE = f"L{HELPER_PACKAGE}/FujiCapture;"
+COMPATIBILITY = f"L{HELPER_PACKAGE}/CameraCompatibility;"
 LOOK = f"    sget v0, {HELPER}->sSelectedLookId:I\n"
 MODE = f"    sget v1, {HELPER}->sCurrentModeOrdinal:I\n"
 REQUEST_KEY = "Landroid/hardware/camera2/CaptureRequest$Key;"
@@ -132,11 +133,125 @@ def patch_manual_white_balance_keys(decoded):
         replace_once(callback, send, send + "\n\n    :skip_manual_awb")
 
 
+def patch_fairphone_stream_limits(decoded):
+    # On FP4 the Camera2 producer adds 41 buffers to these readers. Limit the
+    # shared count before building the reader and its frame-server bookkeeping.
+    stream_count = "    move-result v19\n\n    iget-object v7, v1, Lvjj;->a:Lvjg;"
+    replace_once(decoded / "smali/vgd.smali", stream_count, (
+        "    move-result v7\n\n"
+        "    iget v6, v8, Lvfe;->e:I\n"
+        f"    invoke-static {{v6, v7}}, {COMPATIBILITY}->imageReaderCapacity(II)I\n"
+        "    move-result v19\n\n"
+        "    iget-object v7, v1, Lvjj;->a:Lvjg;"
+    ), ".method public final synthetic a()Ljava/lang/Object;")
+
+    # Select the stock AVC profile for SDR. The downstream HDR branch in
+    # Lufz.eR still selects HEVC where the format requires it.
+    replace_once(decoded / "smali/joe.smali", "    .locals 7", (
+        "    .locals 7\n\n"
+        f"    invoke-static {{}}, {COMPATIBILITY}->preferAvc()Z\n"
+        "    move-result v0\n"
+        "    if-eqz v0, :stock_codec_preference\n\n"
+        "    const/4 v0, 0x2\n"
+        "    return v0\n\n"
+        "    :stock_codec_preference"
+    ), ".method public final a()I")
+
+
+def patch_slow_motion_profile(decoded):
+    settings = decoded / "smali_classes2/jek.smali"
+    start = "    iget-object v4, v2, Lljy;->a:Ljava/lang/Object;\n"
+    end = "    :cond_17\n"
+    source = settings.read_text(encoding="utf-8")
+    stock_profile = start + source.split(start, 1)[1].split(end, 1)[0]
+    if stock_profile.count("Lj$/util/Optional;->get()Ljava/lang/Object;") != 2:
+        raise ValueError("Unexpected 11.3 slow-motion profile selection")
+    replace_once(settings, stock_profile, """    move-object/from16 v70, v4
+
+    iget-object v5, v0, Ljen;->g:Lorn;
+    invoke-virtual {v5}, Lorn;->b()Z
+    move-result v5
+    const/4 v6, 0x7
+    if-eqz v5, :select_slow_motion_size
+    const/4 v6, 0x6
+
+    :select_slow_motion_size
+    invoke-static {v2, v3, v6}, Ljek;->supportedVideoSize(Lljy;Luws;I)Luwu;
+    move-result-object v4
+    if-nez v4, :goto_e
+
+    sget-object v5, Luws;->g:Luws;
+    if-ne v3, v5, :select_alternate_rate
+    sget-object v5, Luws;->h:Luws;
+
+    :select_alternate_rate
+    move-object v3, v5
+    invoke-static {v2, v3, v6}, Ljek;->supportedVideoSize(Lljy;Luws;I)Luwu;
+    move-result-object v4
+    if-nez v4, :goto_e
+
+    move-object/from16 v4, v70
+    sget-object v3, Luws;->c:Luws;
+    invoke-virtual {v2, v3, v4}, Lljy;->o(Luws;Luwu;)Z
+    move-result v5
+    if-nez v5, :goto_e
+
+    invoke-static {v2, v3, v6}, Ljek;->supportedVideoSize(Lljy;Luws;I)Luwu;
+    move-result-object v4
+    if-nez v4, :goto_e
+    move-object/from16 v4, v70
+
+""", ".method public final synthetic a()Ljava/lang/Object;")
+    # Stock sorts these lists and populates the high-speed entries from
+    # Camera2 ranges and camcorder profiles. Keep the preferred size when it
+    # exists, otherwise try an advertised size before changing the rate.
+    with settings.open("a", encoding="utf-8") as out:
+        out.write("""
+.method private static supportedVideoSize(Lljy;Luws;I)Luwu;
+    .locals 2
+
+    iget-object v0, p0, Lljy;->a:Ljava/lang/Object;
+    check-cast v0, Ljava/util/Map;
+    invoke-interface {v0, p1}, Ljava/util/Map;->get(Ljava/lang/Object;)Ljava/lang/Object;
+    move-result-object v0
+    check-cast v0, Ljava/util/List;
+    if-eqz v0, :no_size
+
+    invoke-interface {v0}, Ljava/util/List;->isEmpty()Z
+    move-result v1
+    if-nez v1, :no_size
+
+    invoke-static {v0}, Lj$/util/Collection$-EL;->stream(Ljava/util/Collection;)Lj$/util/stream/Stream;
+    move-result-object v1
+    new-instance p0, Lieb;
+    invoke-direct {p0, p2}, Lieb;-><init>(I)V
+    invoke-interface {v1, p0}, Lj$/util/stream/Stream;->filter(Ljava/util/function/Predicate;)Lj$/util/stream/Stream;
+    move-result-object v1
+    invoke-interface {v1}, Lj$/util/stream/Stream;->findFirst()Lj$/util/Optional;
+    move-result-object v1
+
+    const/4 p0, 0x0
+    invoke-interface {v0, p0}, Ljava/util/List;->get(I)Ljava/lang/Object;
+    move-result-object v0
+    invoke-virtual {v1, v0}, Lj$/util/Optional;->orElse(Ljava/lang/Object;)Ljava/lang/Object;
+    move-result-object v0
+    check-cast v0, Luwu;
+    return-object v0
+
+    :no_size
+    const/4 v0, 0x0
+    return-object v0
+.end method
+""")
+
+
 def patch_recipe_capture(decoded):
     patch_opencl_prewarming(decoded)
     patch_logical_camera_resolution(decoded)
     patch_hybrid_ae_support(decoded)
     patch_manual_white_balance_keys(decoded)
+    patch_fairphone_stream_limits(decoded)
+    patch_slow_motion_profile(decoded)
     helpers = decoded / "smali_classes3" / HELPER_PACKAGE / "TomteInitHelper.smali"
     # Use the same three noise-reduction paths as the existing Photo settings.
     nr = ".method public static getNoiseReductionMode()I"
