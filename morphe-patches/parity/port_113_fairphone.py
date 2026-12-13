@@ -9,6 +9,8 @@ FAIRPHONE_SOURCES = Path(__file__).resolve().parents[2] / "java_patches" / "fair
 FAIRPHONE = f"L{HELPER_PACKAGE}/FairphoneCompatibility;"
 COMPATIBILITY = f"L{HELPER_PACKAGE}/CameraCompatibility;"
 STABILIZATION = f"L{HELPER_PACKAGE}/FairphoneStabilization;"
+SWEEP = f"L{HELPER_PACKAGE}/FairphoneCameraSweep;"
+CONSENT = f"L{HELPER_PACKAGE}/FairphoneDiagnosticsConsent;"
 PHOTO_ZOOM = f"L{HELPER_PACKAGE}/PhotoZoom;"
 CAMERA_REQUEST_KEY = "Landroid/hardware/camera2/CaptureRequest$Key;"
 GCAM_INIT_PARAMS = "Lcom/google/googlex/gcam/InitParams;"
@@ -113,6 +115,80 @@ def patch_fairphone(decoded, preview_version):
     patch_photo_lens_switch(primary)
     patch_native_photo_zoom(primary, secondary)
     patch_stabilization(primary)
+    patch_camera_sweep(primary)
+    patch_diagnostics_entry(decoded)
+
+
+def patch_diagnostics_entry(decoded):
+    # Preserve the original permission list and request code after the user
+    # chooses whether to collect diagnostics.
+    permission = (
+        "    const v1, 0x906281f\n\n"
+        "    invoke-virtual {p0, v0, v1}, Landroid/app/Activity;->requestPermissions([Ljava/lang/String;I)V"
+    )
+    replace_once(decoded / "smali/iio.smali", permission, (
+        "    const v1, 0x906281f\n\n"
+        f"    invoke-static {{p0, v0, v1}}, {CONSENT}->requestPermissions("
+        "Landroid/app/Activity;[Ljava/lang/String;I)V"
+    ))
+
+    settings = decoded / "smali_classes3" / HELPER_PACKAGE / "TomteCameraSettings.smali"
+    settings_class = f"L{HELPER_PACKAGE}/TomteCameraSettings;"
+    preference = "Landroidx/preference/Preference;"
+    group = "Landroidx/preference/PreferenceGroup;"
+    add_preferences = f".method public static addPreferences({group})V"
+    anchor = (
+        f"    invoke-static {{p0}}, {settings_class}->reserveSectionOrders({group})V"
+    )
+    replace_once(settings, anchor, anchor + (
+        f"\n\n    invoke-static {{p0}}, {settings_class}->addFairphoneDiagnostics({group})V"
+    ), add_preferences)
+    source = settings.read_text(encoding="utf-8")
+    settings.write_text(source + f'''\n.method private static addFairphoneDiagnostics({group})V
+    .locals 2
+
+    invoke-static {{}}, {FAIRPHONE}->isSupportedDevice()Z
+    move-result v0
+    if-eqz v0, :done
+
+    iget-object v0, p0, {preference}->j:Landroid/content/Context;
+    new-instance v1, {preference}
+    invoke-direct {{v1, v0}}, {preference}-><init>(Landroid/content/Context;)V
+    invoke-static {{v0}}, {CONSENT}->settingsIntent(Landroid/content/Context;)Landroid/content/Intent;
+    move-result-object v0
+    iput-object v0, v1, {preference}->s:Landroid/content/Intent;
+    const-string v0, "pref_fairphone_diagnostics"
+    invoke-virtual {{v1, v0}}, {preference}->J(Ljava/lang/String;)V
+    const-string v0, "Diagnostics"
+    invoke-virtual {{v1, v0}}, {preference}->P(Ljava/lang/CharSequence;)V
+    const-string v0, "Run camera tests or share a report"
+    invoke-virtual {{v1, v0}}, {preference}->n(Ljava/lang/CharSequence;)V
+    const/16 v0, -0x64
+    invoke-virtual {{v1, v0}}, {preference}->L(I)V
+    invoke-virtual {{p0, v1}}, {group}->ai({preference})V
+
+    :done
+    return-void
+.end method
+''', encoding="utf-8")
+
+
+def patch_camera_sweep(primary):
+    mode_switcher = primary / "com/google/android/apps/camera/ui/modeswitcher/ModeSwitcher.smali"
+    replace_once(mode_switcher, "    .locals 2", (
+        "    .locals 2\n\n"
+        f"    invoke-static {{p1, p2}}, {SWEEP}->registerMode(Landroid/view/View;Ljava/lang/Enum;)V"
+    ), ".method public final j(Landroid/view/View;Ltfc;)V")
+    replace_once(mode_switcher, "    .locals 3", (
+        "    .locals 3\n\n"
+        f"    invoke-static {{p1}}, {SWEEP}->selectedMode(Ljava/lang/Enum;)V"
+    ), ".method public final g(Ltfc;)V")
+
+    # Use the same indexed callback and labels that the stock zoom row receives.
+    replace_once(primary / "jzt.smali", "    .locals 22", (
+        "    .locals 22\n\n"
+        f"    invoke-static/range {{p0 .. p2}}, {SWEEP}->registerZoomControls(Ljava/util/List;ILjava/lang/Object;)V"
+    ), ".method public static final l(Lcjh;ILadxj;FZZLbza;I)V")
 
 
 def patch_stabilization(primary):

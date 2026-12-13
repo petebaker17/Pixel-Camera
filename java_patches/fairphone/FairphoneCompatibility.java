@@ -40,7 +40,9 @@ public final class FairphoneCompatibility {
         if (process.equals(context.getPackageName() + DIAGNOSTICS_PROCESS)) return true;
         if (SUPPORTED_DEVICE && process.equals(context.getPackageName())) {
             activityManager = context.getSystemService(ActivityManager.class);
+            FairphoneDiagnosticsConsent.refresh(context);
             FairphoneStabilization.initialize(context);
+            FairphoneCameraSweep.initialize((Application) context);
         }
         return false;
     }
@@ -97,7 +99,7 @@ public final class FairphoneCompatibility {
 
     private static void recordGcamState(long count, String stage) {
         ActivityManager manager = activityManager;
-        if (manager == null) return;
+        if (manager == null || !FairphoneDiagnosticsConsent.enabled()) return;
         StringBuilder state = new StringBuilder("fp1 Gcam_Create=" + count + " stage=" + stage);
         for (String camera : CAMERAS.values()) {
             if (state.length() + camera.length() + 1 > 128) break;

@@ -3,17 +3,21 @@ package com.google.android.patch.cameralooks;
 import android.Manifest;
 import android.app.Activity;
 import android.app.ActivityManager;
+import android.app.AlertDialog;
 import android.app.ApplicationExitInfo;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.Switch;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -51,6 +55,21 @@ public final class FairphoneDiagnosticsActivity extends Activity {
         title.setTextSize(24);
         screen.addView(title);
 
+        FairphoneDiagnosticsConsent.refresh(this);
+        Switch collect = new Switch(this);
+        collect.setText("Collect camera diagnostics");
+        collect.setChecked(FairphoneDiagnosticsConsent.enabled());
+        collect.setOnClickListener(view -> {
+            try {
+                FairphoneDiagnosticsConsent.set(this, collect.isChecked());
+                refreshReport();
+            } catch (IOException | RuntimeException exception) {
+                collect.setChecked(FairphoneDiagnosticsConsent.enabled());
+                Toast.makeText(this, "Could not save the diagnostics choice.", Toast.LENGTH_SHORT).show();
+            }
+        });
+        screen.addView(collect);
+
         reportView = new TextView(this);
         reportView.setText("Reading camera diagnostics…");
         reportView.setTextIsSelectable(true);
@@ -62,6 +81,17 @@ public final class FairphoneDiagnosticsActivity extends Activity {
         test.setText("Test 1× OIS and ultrawide EIS");
         test.setOnClickListener(view -> startTest());
         screen.addView(test);
+
+        Button sweep = new Button(this);
+        sweep.setText("Run camera test");
+        sweep.setOnClickListener(view -> new AlertDialog.Builder(this)
+                .setTitle("Run camera test")
+                .setMessage("Camera will switch modes and save test photos and short clips to your gallery. "
+                        + "Point the phone at a test scene and leave Camera open until the run finishes.")
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton("Run test", (dialog, which) -> launchSweep())
+                .show());
+        screen.addView(sweep);
 
         share = new Button(this);
         share.setText("Share report");
@@ -76,6 +106,17 @@ public final class FairphoneDiagnosticsActivity extends Activity {
         screen.addView(copy);
         copy.setOnClickListener(view -> getSystemService(ClipboardManager.class)
                 .setPrimaryClip(ClipData.newPlainText(TITLE, displayedReport)));
+        Button issues = new Button(this);
+        issues.setText("Open GitHub issues");
+        issues.setOnClickListener(view -> {
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW,
+                        Uri.parse("https://github.com/petebaker17/Pixel-Camera/issues/new")));
+            } catch (android.content.ActivityNotFoundException exception) {
+                Toast.makeText(this, "No browser is available.", Toast.LENGTH_SHORT).show();
+            }
+        });
+        screen.addView(issues);
         setContentView(screen);
         if (savedInstanceState != null) testReport = savedInstanceState.getString("stabilization");
     }
@@ -158,6 +199,20 @@ public final class FairphoneDiagnosticsActivity extends Activity {
         }
     }
 
+    private void launchSweep() {
+        if (testThread != null) {
+            Toast.makeText(this, "Wait for the stabilization test to finish.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        try {
+            FairphoneSweepReport.queue(this);
+            startActivity(new Intent(Intent.ACTION_MAIN).setClassName(this, FairphoneCameraSweep.CAMERA)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP));
+        } catch (IOException | RuntimeException exception) {
+            Toast.makeText(this, "Could not start the camera test.", Toast.LENGTH_LONG).show();
+        }
+    }
+
     private void share(String report) {
         Intent intent = new Intent(Intent.ACTION_SEND).setType("text/plain")
                 .putExtra(Intent.EXTRA_SUBJECT, TITLE)
@@ -170,10 +225,13 @@ public final class FairphoneDiagnosticsActivity extends Activity {
                 .append("Fairphone preview ").append(PREVIEW_VERSION).append('\n')
                 .append("Device ").append(Build.DEVICE).append(", Android API ")
                 .append(Build.VERSION.SDK_INT).append('\n')
+                .append("\nPixel Camera mode tests\n")
+                .append(FairphoneSweepReport.display(this))
                 .append("\nCamera2 stabilization tests\n")
                 .append(latestTest == null ? "Run the test above to check both rear lenses.\n" : latestTest)
                 .append("\nPixel Camera capture results\n")
-                .append(FairphoneStabilization.readPixelReport(this)).append('\n');
+                .append(FairphoneDiagnosticsConsent.enabled() ? FairphoneStabilization.readPixelReport(this)
+                        : "Turn on Collect camera diagnostics to log normal Pixel Camera sessions.\n").append('\n');
         ActivityManager manager = getSystemService(ActivityManager.class);
         if (manager == null) return report.append("Android crash history is unavailable.\n").toString();
         try {

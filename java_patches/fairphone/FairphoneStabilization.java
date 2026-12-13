@@ -55,6 +55,8 @@ public final class FairphoneStabilization {
     public static void recordPixelFrame(String id, CaptureRequest request, TotalCaptureResult result) {
         if (output == null || result.getFrameNumber() % 3 != 0) return;
         try {
+            FairphoneCameraSweep.observeFrame(id, result);
+            if (!FairphoneDiagnosticsConsent.enabled()) return;
             Frame frame = new Frame(id, request, result);
             synchronized (readings) {
                 String key = frame.id + "/" + frame.activeId + "/" + frame.intent + "/" + frame.zoomBand();

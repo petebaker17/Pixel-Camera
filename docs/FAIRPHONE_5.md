@@ -65,6 +65,14 @@ The startup traces and four longer device logs cover older preview builds throug
 3. Open the patched app, grant camera permission, and use **Photo** at **1×**. Confirm you have a live preview, then take a picture and check that its JPEG opens in the gallery.
 4. In **Settings → Advanced → Custom Looks**, add **Classic Chrome** or **ETERNA**. Select it in Photo and check both the viewfinder and a saved JPEG. Test the front camera or ultrawide after the main camera works, if the phone exposes that camera to the app.
 
+## Camera tests and reports
+
+Open **Settings → Diagnostics** in the Fairphone preview. If Camera crashes before Settings opens, launch **Camera diagnostics** from the app drawer. The first camera permission request offers optional local collection of startup checkpoints and stabilization results. You can change this later with **Collect camera diagnostics**.
+
+**Run camera test** exercises Photo, Video, available lens switches, and exposed modes through Pixel Camera's existing controls. It checks for fresh Camera2 results and a saved MediaStore item for automated captures. The test saves real photos and short clips to the gallery. Place the phone in front of a test scene, and keep Camera in the foreground while it runs. Some modes, including Panorama and Photo Sphere, report a preview check because a completed capture needs movement. Settings checks open the native screen and option picker. The report retains the last step if Camera closes.
+
+Use **Copy report** or **Share report** to review and send the report. **Open GitHub issues** opens a new issue form where you can paste the report you copied. Nothing is uploaded by the test.
+
 ## Phone-only crash reports
 
 With preview 1.1.15 or later, reproduce the crash and open **Camera diagnostics** from the app drawer. It starts in its own process, so it can display Android's latest report even if the camera shuts down immediately. Read the report, then use **Copy report** or **Share report**. The report stays on the phone until you choose a destination. Use a private destination if you want to keep it restricted to your collaborators.
