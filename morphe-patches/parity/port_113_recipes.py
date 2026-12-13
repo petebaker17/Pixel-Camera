@@ -271,6 +271,46 @@ def patch_slow_motion_profile(decoded):
 """)
 
 
+def patch_video_session_requests(decoded):
+    # Video and slow motion share this lookahead EIS modifier. The empty
+    # modifier preserves the rest of the capture request on standard HALs.
+    key = f"    sget-object p0, Ltsc;->g:{REQUEST_KEY}"
+    replace_once(decoded / "smali_classes2/ped.smali", key, key + (
+        "\n\n    if-nez p0, :lookahead_eis_available\n"
+        "    invoke-static {}, Lnoj;->R()Lpjn;\n"
+        "    move-result-object p0\n"
+        "    return-object p0\n\n"
+        "    :lookahead_eis_available"
+    ), ".method public final synthetic a()Ljava/lang/Object;")
+
+
+def patch_bayer_stream_format(decoded):
+    # Use the same Bayer format for FrameServer and GCam static metadata.
+    selection = f"{COMPATIBILITY}->rawStreamFormat(Ljava/lang/String;I)I"
+    replace_once(decoded / "smali/aais.smali", (
+        "    :goto_0\n    invoke-interface {p0, p1}, Lvkn;->C(I)Ljava/util/List;"
+    ), (
+        "    :goto_0\n"
+        "    invoke-interface {p0}, Lvkn;->k()Lvkq;\n"
+        "    move-result-object v0\n"
+        "    iget-object v0, v0, Lvkq;->a:Ljava/lang/String;\n"
+        f"    invoke-static {{v0, p1}}, {selection}\n"
+        "    move-result p1\n\n"
+        "    invoke-interface {p0, p1}, Lvkn;->C(I)Ljava/util/List;"
+    ), ".method public static k(Lvkn;Z)Lvln;")
+    replace_once(decoded / "smali/qdc.smali", (
+        "    :cond_5\n    invoke-static {v0, p2, p3}, Lqdc;->c(ILvkn;Z)Lvln;"
+    ), (
+        "    :cond_5\n"
+        "    invoke-interface {p2}, Lvkn;->k()Lvkq;\n"
+        "    move-result-object v1\n"
+        "    iget-object v1, v1, Lvkq;->a:Ljava/lang/String;\n"
+        f"    invoke-static {{v1, v0}}, {selection}\n"
+        "    move-result v0\n\n"
+        "    invoke-static {v0, p2, p3}, Lqdc;->c(ILvkn;Z)Lvln;"
+    ), ".method public final e(Lqft;Lvkn;Z)Lvln;")
+
+
 def patch_accessibility_actions(decoded):
     # This API 36.1 action is constructed and discarded. Avoid resolving it
     # when BottomSheetBehavior initializes the shared accessibility actions.
@@ -442,6 +482,8 @@ def patch_recipe_capture(decoded):
     patch_manual_white_balance_keys(decoded)
     patch_fairphone_stream_limits(decoded)
     patch_slow_motion_profile(decoded)
+    patch_video_session_requests(decoded)
+    patch_bayer_stream_format(decoded)
     patch_accessibility_actions(decoded)
     patch_back_gesture_time(decoded)
     patch_camera_topology(decoded)

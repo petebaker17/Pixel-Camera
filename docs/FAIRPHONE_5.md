@@ -20,6 +20,14 @@ The [Wichaya 8.1 v1.5](https://www.celsoazevedo.com/files/android/google-camera/
 
 ## Fairphone 4 log audit
 
+### 1.1.27 capture and camcorder follow-up
+
+The continuous 1.1.26 trace reaches the viewfinder and the HDR+ shutter path. On the rear logical camera it reports a rejected stream combination, then tries to plan a burst without a RAW metering frame or Pixel AE results. The captured batch and the subsequent single-frame retry both reach GCam without Bayer payloads. Night Sight also waits on missing metering frames. The new preview prefers a publicly exposed physical rear camera with matching optics and RAW output on FP4. Where that camera advertises `RAW_SENSOR`, the preview selects this unpacked Bayer format for both FrameServer and GCam metadata. It also removes the Pixel auxiliary metadata output on FP4 so the HAL has fewer surfaces to configure. GCam's existing RAW importer, exposure calculations, burst merge and finish stages process the resulting frames. This routing limits the default rear session to the selected lens.
+
+The same trace starts the AVC and audio codec configuration in Video and Slow Motion. `ped.a` then attempts to build a request with a null lookahead EIS key before the camcorder can submit frames. Version 1.1.27 uses the existing empty request modifier when that vendor key is absent. The stock stabilization controls and codec setup remain available. Photo saving, Night Sight, recording, and front-camera recovery still need verification on the FP4.
+
+### Earlier preview builds
+
 The startup traces and four longer device logs cover older preview builds through 1.1.24. The 1.1.26 build checks the patched 11.3 bytecode. Preview, file saving and image quality still need verification on the Fairphone itself.
 
 | Observed issue | Source trace and handling |

@@ -17,6 +17,7 @@ import android.window.BackEvent;
 
 import java.util.Arrays;
 import java.util.NavigableSet;
+import java.util.Set;
 import java.util.StringJoiner;
 import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
@@ -31,6 +32,7 @@ public final class CameraCompatibility {
     private static final int FP4_CAMERA_BUFFERS = 41;
     private static final ConcurrentHashMap<String, CameraCharacteristics> CAMERAS =
             new ConcurrentHashMap<>();
+    private static final Set<String> LOGGED_RAW_CONFIGS = ConcurrentHashMap.newKeySet();
     private static volatile CameraManager manager;
     private static volatile boolean hasPixelEisRegion;
     private static volatile String knownPublicIds = "";
@@ -46,7 +48,8 @@ public final class CameraCompatibility {
     }
 
     public static int imageReaderCapacity(int format, int requested) {
-        if (FAIRPHONE_4 && (format == ImageFormat.YUV_420_888 || format == ImageFormat.RAW10)) {
+        if (FAIRPHONE_4 && (format == ImageFormat.YUV_420_888 || format == ImageFormat.RAW10
+                || format == ImageFormat.RAW_SENSOR)) {
             return Math.min(requested, FP4_BUFFER_SLOTS - FP4_CAMERA_BUFFERS);
         }
         return requested;
@@ -75,6 +78,7 @@ public final class CameraCompatibility {
         // FP4 picks its OIS version per camera. Vesper's deblur and eye
         // widening instantiate the AION-dependent backend in 11.3.
         return "ois_api_supported".equals(flag) || "camera.mts_func_encoder".equals(flag)
+                || "camera.data_stream".equals(flag) || "camera.data_stream_hi_res".equals(flag)
                 || "camera.vesper_debl".equals(flag) || "camera.vesper_ew".equals(flag)
                 || "camera.enable_lvesper".equals(flag) || "camera.enable_mvesper".equals(flag)
                 || "camera.adaptive_vesper".equals(flag)
@@ -105,6 +109,16 @@ public final class CameraCompatibility {
             Log.w(TAG, "Could not read Camera2 OIS capabilities for " + id, e);
         }
         return -1;
+    }
+
+    public static int rawStreamFormat(String id, int format) {
+        if (!FAIRPHONE_4 || format != ImageFormat.RAW10) return format;
+        CameraCharacteristics info = camera(id);
+        if (info == null) return format;
+        var streams = info.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
+        if (streams == null || !streams.isOutputSupportedFor(ImageFormat.RAW_SENSOR)) return format;
+        if (LOGGED_RAW_CONFIGS.add(id)) Log.i(TAG, "Using Camera2 RAW_SENSOR on ID " + id);
+        return ImageFormat.RAW_SENSOR;
     }
 
     public static String motionVideoMime(String selected) {
@@ -142,7 +156,11 @@ public final class CameraCompatibility {
         if (cameras == null || selected == null) return id;
         try {
             String[] ids = cameras.getCameraIdList();
-            if (Arrays.asList(ids).contains(id) && readCamera(cameras, id) != null) return id;
+            boolean available = Arrays.asList(ids).contains(id) && readCamera(cameras, id) != null;
+            boolean preferPhysical = FAIRPHONE_4 && isLogical(selected)
+                    && Integer.valueOf(CameraCharacteristics.LENS_FACING_BACK)
+                            .equals(selected.get(CameraCharacteristics.LENS_FACING));
+            if (available && !preferPhysical) return id;
             String best = id;
             double distance = Double.POSITIVE_INFINITY;
             double reference = focalRatio(selected);
@@ -151,6 +169,9 @@ public final class CameraCompatibility {
                 CameraCharacteristics info = readCamera(cameras, candidate);
                 if (info == null || !sameFacing(selected, info)) continue;
                 double ratio = focalRatio(info);
+                if (available && (isLogical(info) || !hasRaw(info)
+                        || !Double.isFinite(ratio) || !Double.isFinite(reference)
+                        || Math.abs(ratio / reference - 1) > 0.12)) continue;
                 double difference = Double.isFinite(reference) && Double.isFinite(ratio)
                         ? Math.abs(ratio - reference) : Double.MAX_VALUE;
                 if (difference < distance) {
@@ -158,7 +179,7 @@ public final class CameraCompatibility {
                     distance = difference;
                 }
             }
-            if (!best.equals(id)) Log.i(TAG, "Camera2 available same-facing ID " + id + " -> " + best);
+            if (!best.equals(id)) Log.i(TAG, "Camera2 route " + id + " -> " + best);
             return best;
         } catch (CameraAccessException | RuntimeException ignored) {
             return id;
@@ -248,6 +269,24 @@ public final class CameraCompatibility {
     private static boolean sameFacing(CameraCharacteristics first, CameraCharacteristics second) {
         Integer facing = first.get(CameraCharacteristics.LENS_FACING);
         return facing != null && facing.equals(second.get(CameraCharacteristics.LENS_FACING));
+    }
+
+    private static boolean isLogical(CameraCharacteristics info) {
+        int[] capabilities = info.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES);
+        if (capabilities != null) {
+            for (int capability : capabilities) {
+                if (capability == CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_LOGICAL_MULTI_CAMERA) {
+                    return true;
+                }
+            }
+        }
+        return !info.getPhysicalCameraIds().isEmpty();
+    }
+
+    private static boolean hasRaw(CameraCharacteristics info) {
+        var streams = info.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
+        return streams != null && (streams.isOutputSupportedFor(ImageFormat.RAW_SENSOR)
+                || streams.isOutputSupportedFor(ImageFormat.RAW10));
     }
 
     private static boolean hasEisRegion(CameraCharacteristics camera) {
