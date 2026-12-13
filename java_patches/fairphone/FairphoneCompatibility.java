@@ -42,6 +42,7 @@ public final class FairphoneCompatibility {
             activityManager = context.getSystemService(ActivityManager.class);
             FairphoneDiagnosticsConsent.refresh(context);
             FairphoneStabilization.initialize(context);
+            FairphoneHdrCaptureDiagnostics.initialize(context);
             FairphoneCameraSweep.initialize((Application) context);
         }
         return false;
@@ -98,17 +99,22 @@ public final class FairphoneCompatibility {
     }
 
     private static void recordGcamState(long count, String stage) {
-        ActivityManager manager = activityManager;
-        if (manager == null || !FairphoneDiagnosticsConsent.enabled()) return;
+        if (!FairphoneDiagnosticsConsent.enabled()) return;
         StringBuilder state = new StringBuilder("fp1 Gcam_Create=" + count + " stage=" + stage);
         for (String camera : CAMERAS.values()) {
             if (state.length() + camera.length() + 1 > 128) break;
             state.append(' ').append(camera);
         }
+        recordProcessCheckpoint(state.toString());
+    }
+
+    static void recordProcessCheckpoint(String checkpoint) {
+        ActivityManager manager = activityManager;
+        if (manager == null || !FairphoneDiagnosticsConsent.enabled()) return;
         try {
-            manager.setProcessStateSummary(state.toString().getBytes(StandardCharsets.US_ASCII));
+            manager.setProcessStateSummary(checkpoint.getBytes(StandardCharsets.US_ASCII));
         } catch (RuntimeException exception) {
-            Log.w(TAG, "Could not record the GCam startup state");
+            Log.w(TAG, "Could not record the GCam process checkpoint");
         }
     }
 

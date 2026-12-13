@@ -11,6 +11,7 @@ COMPATIBILITY = f"L{HELPER_PACKAGE}/CameraCompatibility;"
 STABILIZATION = f"L{HELPER_PACKAGE}/FairphoneStabilization;"
 SWEEP = f"L{HELPER_PACKAGE}/FairphoneCameraSweep;"
 CONSENT = f"L{HELPER_PACKAGE}/FairphoneDiagnosticsConsent;"
+HDR_CAPTURE = f"L{HELPER_PACKAGE}/FairphoneHdrCaptureDiagnostics;"
 PHOTO_ZOOM = f"L{HELPER_PACKAGE}/PhotoZoom;"
 CAMERA_REQUEST_KEY = "Landroid/hardware/camera2/CaptureRequest$Key;"
 GCAM_INIT_PARAMS = "Lcom/google/googlex/gcam/InitParams;"
@@ -112,11 +113,54 @@ def patch_fairphone(decoded, preview_version):
     select_fairphone_cpu_processing(primary)
     guard_android_framework_calls(secondary)
     diagnose_native_camera_creation(primary / "mvu.smali")
+    patch_hdr_capture_diagnostics(decoded)
     patch_photo_lens_switch(primary)
     patch_native_photo_zoom(primary, secondary)
     patch_stabilization(primary)
     patch_camera_sweep(primary)
     patch_diagnostics_entry(decoded)
+
+
+def patch_hdr_capture_diagnostics(decoded):
+    primary = decoded / "smali"
+    secondary = decoded / "smali_classes2"
+    tertiary = decoded / "smali_classes3"
+    end_payload = (
+        "    invoke-static/range {v0 .. v12}, Lcom/google/googlex/gcam/GcamModuleJNI;"
+        "->Gcam_EndPayloadFrames(JLcom/google/googlex/gcam/Gcam;I"
+        "JLcom/google/googlex/gcam/BurstSpec;JLcom/google/googlex/gcam/ClientShotMetadata;"
+        "JLcom/google/googlex/gcam/CacheParams;)Z\n\n"
+        "    move-result p1"
+    )
+    replace_once(primary / "mwt.smali", end_payload, (
+        f"    invoke-static {{v3}}, {HDR_CAPTURE}->submitPayload(I)V\n\n"
+        + end_payload + "\n\n"
+        f"    invoke-static {{v3, p1}}, {HDR_CAPTURE}->payloadResult(IZ)V"
+    ), ".method public final A(Lmzd;Lcom/google/googlex/gcam/BurstSpec;)Z")
+
+    # mzb is shared with postview. Only the branch registered as
+    # nativeSetFinalImageCallback reaches this label.
+    final_image = "    :cond_6\n    iget-object p0, p0, Lmzb;->a:Lmzd;"
+    replace_once(secondary / "mzb.smali", final_image, (
+        "    :cond_6\n"
+        f"    invoke-static {{p1}}, {HDR_CAPTURE}->finalImage(I)V\n\n"
+        "    iget-object p0, p0, Lmzb;->a:Lmzd;"
+    ), ".method public final a(IJLcom/google/googlex/gcam/ShotMetadata;Laaeo;)V")
+
+    # Read Google's own merge-failure flag after it parses the shot log.
+    merge_status = "    iget-boolean v5, v5, Laajx;->d:Z"
+    replace_once(tertiary / "aaja.smali", merge_status, merge_status + (
+        f"\n\n    invoke-static {{p1, v5}}, {HDR_CAPTURE}->shotLog(IZ)V"
+    ), ".method public final accept(I[B)V")
+
+    for name, signature, callback in (
+        ("aajb", "accept(ILjava/lang/String;)V", "shotError"),
+        ("aajc", "accept(I)V", "shotAborted"),
+    ):
+        replace_once(tertiary / f"{name}.smali", "    .locals 2", (
+            "    .locals 2\n\n"
+            f"    invoke-static {{p1}}, {HDR_CAPTURE}->{callback}(I)V"
+        ), f".method public final {signature}")
 
 
 def patch_diagnostics_entry(decoded):

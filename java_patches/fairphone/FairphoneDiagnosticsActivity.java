@@ -229,9 +229,12 @@ public final class FairphoneDiagnosticsActivity extends Activity {
                 .append(FairphoneSweepReport.display(this))
                 .append("\nCamera2 stabilization tests\n")
                 .append(latestTest == null ? "Run the test above to check both rear lenses.\n" : latestTest)
-                .append("\nPixel Camera capture results\n")
+                .append("\nPixel Camera stabilization readings\n")
                 .append(FairphoneDiagnosticsConsent.enabled() ? FairphoneStabilization.readPixelReport(this)
-                        : "Turn on Collect camera diagnostics to log normal Pixel Camera sessions.\n").append('\n');
+                        : "Turn on Collect camera diagnostics to log normal Pixel Camera sessions.\n")
+                .append("\nGoogle HDR+ photo processing\n")
+                .append(FairphoneDiagnosticsConsent.enabled() ? FairphoneHdrCaptureDiagnostics.readReport(this)
+                        : "Turn on Collect camera diagnostics to record photo processing.\n").append('\n');
         ActivityManager manager = getSystemService(ActivityManager.class);
         if (manager == null) return report.append("Android crash history is unavailable.\n").toString();
         try {
@@ -257,8 +260,13 @@ public final class FairphoneDiagnosticsActivity extends Activity {
 
     private static void appendState(ApplicationExitInfo exit, StringBuilder report) {
         byte[] summary = exit.getProcessStateSummary();
-        if (summary == null) return;
+        if (summary == null || !FairphoneDiagnosticsConsent.enabled()) return;
         String state = new String(summary, StandardCharsets.US_ASCII);
+        String captureStage = FairphoneHdrCaptureDiagnostics.describeCheckpoint(state);
+        if (captureStage != null) {
+            report.append("Last HDR+ checkpoint before exit\n").append(captureStage).append('\n');
+            return;
+        }
         if (state.matches("fp1 Gcam_Create=[0-9]{1,10}( stage=(enter|ready|failed))?"
                 + "( [0-9]{1,3}/-?[0-9]{1,2}/-?[0-9]{1,2}/J?Y?R?)*")) {
             report.append("Last startup checkpoint and sensor count: ").append(state.substring(4)).append('\n')

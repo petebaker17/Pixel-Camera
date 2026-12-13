@@ -78,7 +78,7 @@ public final class FairphoneDiagnosticsConsent {
         prompting = true;
         AlertDialog dialog = new AlertDialog.Builder(activity)
                 .setTitle("Turn on camera diagnostics?")
-                .setMessage("Save startup checkpoints and stabilization readings on this phone. "
+                .setMessage("Save startup and photo processing checkpoints and stabilization readings on this phone. "
                         + "You can review them in Camera Settings → Diagnostics and choose what to share.")
                 .setPositiveButton("Turn on", (which, button) -> finishPrompt(activity, permissions, code, true))
                 .setNegativeButton("Keep off", (which, button) -> finishPrompt(activity, permissions, code, false))
