@@ -4,13 +4,46 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.util.Log;
 
+import java.util.HashSet;
+import java.util.Set;
+
 public final class FairphoneJpegDiagnostics {
     private static final String TAG = "PixelCameraFairphone";
     private static final int BLACK = 0;
     private static final int VISIBLE = 1;
     private static final int INDETERMINATE = -1;
+    private static final int UNREADABLE = -2;
+    private static final int MAX_RGB_TRACES = 6;
+    private static final Set<String> TRACED_LOOKS = new HashSet<>();
 
     private FairphoneJpegDiagnostics() {}
+
+    public static synchronized int startRgbTrace(String route, float[] settings) {
+        if (!FairphoneDiagnosticsConsent.enabled() || TRACED_LOOKS.size() >= MAX_RGB_TRACES) return 0;
+        int look = (int) settings[0];
+        if (!TRACED_LOOKS.add(route + ":" + look)) return 0;
+        int trace = TRACED_LOOKS.size();
+        Log.i(TAG, "Look JPEG trace " + trace + " route=" + route + " lookId=" + look
+                + " sharpness=" + settings[8] + " grain=" + settings[9] + " denoise=" + (int) settings[15]);
+        return trace;
+    }
+
+    public static void rgbStage(int trace, String stage, byte[] jpeg) {
+        if (trace == 0) return;
+        String result = switch (inspect(jpeg)) {
+            case BLACK -> "black";
+            case VISIBLE -> "visible";
+            case UNREADABLE -> "unreadable";
+            default -> "dim";
+        };
+        Log.i(TAG, "Look JPEG trace " + trace + " stage=" + stage + " result=" + result
+                + " bytes=" + (jpeg == null ? 0 : jpeg.length));
+    }
+
+    public static void rgbError(int trace, String stage, Throwable error) {
+        if (trace != 0) Log.w(TAG, "Look JPEG trace " + trace + " stage=" + stage
+                + " error=" + error.getClass().getSimpleName());
+    }
 
     public static boolean isBlackLookCopy(byte[] jpeg) {
         boolean black = FairphoneCompatibility.isSupportedDevice() && inspect(jpeg) == BLACK;
@@ -30,29 +63,29 @@ public final class FairphoneJpegDiagnostics {
     }
 
     public static void copyFailed() {
-        Log.w(TAG, "GCam could not copy the RGB image for Looks. Encoding the original HDR+ image.");
+        Log.w(TAG, "The processed Look JPEG could not be produced. Encoding the original HDR+ image.");
     }
 
-    public static void observe(byte[] jpeg) {
+    public static void observe(String route, byte[] jpeg) {
         if (FairphoneDiagnosticsConsent.enabled() && inspect(jpeg) == BLACK) {
-            Log.w(TAG, "The JPEG passed to Pixel Camera's save pipeline sampled black.");
+            Log.w(TAG, "The " + route + " JPEG passed to Pixel Camera's save pipeline sampled black.");
         }
     }
 
     private static int inspect(byte[] jpeg) {
-        if (jpeg == null || jpeg.length == 0) return INDETERMINATE;
+        if (jpeg == null || jpeg.length == 0) return UNREADABLE;
         Bitmap bitmap = null;
         try {
             BitmapFactory.Options options = new BitmapFactory.Options();
             options.inJustDecodeBounds = true;
             BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length, options);
-            if (options.outWidth <= 0 || options.outHeight <= 0) return INDETERMINATE;
+            if (options.outWidth <= 0 || options.outHeight <= 0) return UNREADABLE;
             int longest = Math.max(options.outWidth, options.outHeight);
             options.inJustDecodeBounds = false;
             options.inSampleSize = Integer.highestOneBit(Math.max(1, longest / 128));
             options.inPreferredConfig = Bitmap.Config.ARGB_8888;
             bitmap = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length, options);
-            if (bitmap == null) return INDETERMINATE;
+            if (bitmap == null) return UNREADABLE;
 
             int width = bitmap.getWidth();
             int height = bitmap.getHeight();
@@ -69,8 +102,8 @@ public final class FairphoneJpegDiagnostics {
             }
             if (brightest <= 2) return BLACK;
             return visible >= Math.max(1, width * height / 100) ? VISIBLE : INDETERMINATE;
-        } catch (RuntimeException exception) {
-            return INDETERMINATE;
+        } catch (RuntimeException | OutOfMemoryError exception) {
+            return UNREADABLE;
         } finally {
             if (bitmap != null) bitmap.recycle();
         }

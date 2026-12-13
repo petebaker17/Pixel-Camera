@@ -160,70 +160,90 @@ def patch_hdr_jpeg_handoff(decoded):
     ), copy_method)
 
     helper = tertiary / HELPER_PACKAGE / "TomteInitHelper.smali"
+    new_encoder = (
+        f"{HELPER}->patchEncodeLookRgb({rgb}{options}Laaeb;{metadata}FFFILjava/lang/String;)[B"
+    )
     encode_method = f".method public static encodeCaptureRgbJpeg({rgb}{write_view}{locked}{options}Laaeb;{metadata})Lymt;"
-    replace_once(helper, f"    invoke-static {{p0, v4, v2}}, {resample}->b({copy_args})V", (
-        f"    invoke-static {{p0, v4, v2}}, {resample}->patchRotateRgb({copy_args})Z\n"
-        "    move-result v4\n"
-        "    if-nez v4, :look_rgb_copy_ready\n"
-        f"    invoke-static {{}}, {JPEG_DIAGNOSTICS}->copyFailed()V\n"
-        "    goto :discard_look_rgb_copy\n\n"
-        "    :look_rgb_copy_ready"
-    ), encode_method)
-    replace_once(helper, "    :catch_0\n    move-exception v0\n\n    if-eqz v3, :cond_2", (
-        "    :catch_0\n    move-exception v0\n\n"
-        "    :discard_look_rgb_copy\n    if-eqz v3, :cond_2"
-    ), encode_method)
-    replace_once(helper, "    if-eqz v4, :cond_5\n\n    return-object v0", (
-        "    if-eqz v4, :cond_5\n\n"
-        f"    invoke-static {{v0, p0, p3, p4}}, {HELPER}->patchRecoverBlackLookJpeg(Lymt;{rgb}{options}Laaeb;)Lymt;\n"
-        "    move-result-object v0\n"
-        "    return-object v0"
-    ), encode_method)
-    with helper.open("a", encoding="utf-8") as out:
-        out.write(f"""
-.method private static patchRecoverBlackLookJpeg(Lymt;{rgb}{options}Laaeb;)Lymt;
-    .locals 2
+    replace_once(helper, "    .locals 10", f"""    .locals 10
 
-    invoke-virtual {{p0}}, Lymt;->c()Ljava/lang/Object;
-    move-result-object v0
-    check-cast v0, [B
-    invoke-static {{v0}}, {JPEG_DIAGNOSTICS}->isBlackLookCopy([B)Z
+    invoke-static {{}}, {FAIRPHONE}->isSupportedDevice()Z
     move-result v0
-    if-eqz v0, :use_look
+    if-eqz v0, :stock_rgb_encoder
 
-    :try_start_original
-    invoke-static {{p1, p2, p3}}, {jpg_helper}->a({rgb}{options}Laaeb;)Lymt;
+    move-object v0, p0
+    move-object v1, p3
+    move-object v2, p4
+    move-object v3, p5
+    const/high16 v4, -0x40800000    # -1.0f, the stock RGB encoder defaults
+    move v5, v4
+    move v6, v4
+    const/4 v7, 0x0
+    const-string v8, "async-rgb"
+    if-eqz p2, :encode_fairphone_rgb
+    const-string v8, "async-hardware-rgb"
+    :encode_fairphone_rgb
+    invoke-static/range {{v0 .. v8}}, {new_encoder}
     move-result-object v0
-    invoke-virtual {{v0}}, Lymt;->h()Z
-    move-result v1
-    if-eqz v1, :use_look
-    invoke-virtual {{v0}}, Lymt;->c()Ljava/lang/Object;
-    move-result-object v1
-    check-cast v1, [B
-    invoke-static {{v1}}, {JPEG_DIAGNOSTICS}->hasVisibleOriginal([B)Z
-    move-result v1
-    if-eqz v1, :use_look
+    invoke-static {{v0}}, Lymt;->i(Ljava/lang/Object;)Lymt;
+    move-result-object v0
     return-object v0
-    :try_end_original
-    .catch Ljava/lang/RuntimeException; {{:try_start_original .. :try_end_original}} :original_failed
 
-    :original_failed
-    move-exception v0
-    :use_look
-    return-object p0
-.end method
-""")
+    :stock_rgb_encoder""", encode_method)
 
-    replace_once(decoded / "smali/mxu.smali", "    return-object v0\n\n    :cond_2", (
-        f"    invoke-static {{v0}}, {JPEG_DIAGNOSTICS}->observe([B)V\n\n"
-        "    return-object v0\n\n    :cond_2"
-    ), f".method public final b(Lmxt;{metadata}{gcam}JpgEncoderMetadata;FFFI)[B")
+    encoder = decoded / "smali/mxu.smali"
+    sync_method = f".method public final b(Lmxt;{metadata}{gcam}JpgEncoderMetadata;FFFI)[B"
+    replace_once(encoder, "    .locals 17", "    .locals 26", sync_method)
+    stock_encoder = (
+        "    move-object/from16 v1, p2\n\n"
+        f"    invoke-static {{v0, v1}}, {HELPER}->processJpegRgbCapture({rgb}{metadata})V\n\n"
+        f"    invoke-static/range {{v8 .. v16}}, {jpg_helper}->encodeRgbToJpegAsByteArrayImpl(JJIFFFI)[B"
+        "\n\n    move-result-object v0"
+    )
+    replace_once(encoder, stock_encoder, f"""    invoke-static {{}}, {FAIRPHONE}->isSupportedDevice()Z
+    move-result v1
+    if-eqz v1, :stock_rgb_encoder
+    move-object/16 v17, v0
+    move-object/16 v18, v3
+    sget-object v19, Laaeb;->b:Laaeb;
+    move-object/16 v20, p2
+    move/16 v21, v13
+    move/16 v22, v14
+    move/16 v23, v15
+    move/16 v24, v16
+    const-string v25, "sync-rgb"
+    invoke-static/range {{v17 .. v25}}, {new_encoder}
+    move-result-object v0
+    goto :rgb_encoded
+
+    :stock_rgb_encoder
+{stock_encoder}
+
+    :rgb_encoded
+    const-string v1, "sync-rgb"
+    invoke-static {{v1, v0}}, {JPEG_DIAGNOSTICS}->observe(Ljava/lang/String;[B)V""", sync_method)
+    replace_once(encoder, "    check-cast v0, [B\n    :try_end_0", (
+        "    check-cast v0, [B\n"
+        '    const-string v1, "sync-yuv"\n'
+        f"    invoke-static {{v1, v0}}, {JPEG_DIAGNOSTICS}->observe(Ljava/lang/String;[B)V\n"
+        "    :try_end_0"
+    ), sync_method)
     encoded_bytes = "    check-cast v0, [B\n\n    invoke-virtual {v15, v0, v5},"
     replace_once(decoded / "smali_classes2/mzx.smali", encoded_bytes, (
-        "    check-cast v0, [B\n\n"
-        f"    invoke-static {{v0}}, {JPEG_DIAGNOSTICS}->observe([B)V\n\n"
+        "    check-cast v0, [B\n"
+        '    const-string v13, "async-rgb"\n'
+        f"    invoke-static {{v13, v0}}, {JPEG_DIAGNOSTICS}->observe(Ljava/lang/String;[B)V\n\n"
         "    invoke-virtual {v15, v0, v5},"
     ), ".method public final run()V")
+
+    implementation = Path(__file__).with_name("fairphone_look_jpeg_113.smali").read_text(encoding="utf-8")
+    for token, descriptor in {
+        "HELPER": HELPER, "DIAGNOSTICS": JPEG_DIAGNOSTICS, "RGB": rgb, "WRITE_VIEW": write_view,
+        "OPTIONS": options, "METADATA": metadata, "IMAGE": gcam + "InterleavedImageU8;",
+        "RESAMPLE": resample, "JPEG": jpg_helper,
+    }.items():
+        implementation = implementation.replace(f"@{token}@", descriptor)
+    with helper.open("a", encoding="utf-8") as out:
+        out.write("\n" + implementation)
 
 
 def patch_phase_detection_streams(primary):
