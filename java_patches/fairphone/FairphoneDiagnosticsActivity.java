@@ -25,6 +25,7 @@ import java.nio.charset.StandardCharsets;
 
 public final class FairphoneDiagnosticsActivity extends Activity {
     private static final String TITLE = "Camera diagnostics";
+    private static final String REAR_LENS_TEST = "Test rear lens handoff and stabilization";
     private static final String PREVIEW_VERSION = "__FAIRPHONE_PREVIEW_VERSION__";
     private static final int CAMERA_PERMISSION_REQUEST = 1;
     private TextView reportView;
@@ -78,7 +79,7 @@ public final class FairphoneDiagnosticsActivity extends Activity {
         screen.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
 
         test = new Button(this);
-        test.setText("Test 1× OIS and ultrawide EIS");
+        test.setText(REAR_LENS_TEST);
         test.setOnClickListener(view -> startTest());
         screen.addView(test);
 
@@ -134,7 +135,7 @@ public final class FairphoneDiagnosticsActivity extends Activity {
         testThread = null;
         if (test != null) {
             test.setEnabled(true);
-            test.setText("Test 1× OIS and ultrawide EIS");
+            test.setText(REAR_LENS_TEST);
         }
     }
 
@@ -166,7 +167,7 @@ public final class FairphoneDiagnosticsActivity extends Activity {
             return;
         }
         test.setEnabled(false);
-        test.setText("Testing stabilization…");
+        test.setText("Testing rear lenses…");
         testThread = new Thread(() -> {
             Thread worker = Thread.currentThread();
             String result;
@@ -180,7 +181,7 @@ public final class FairphoneDiagnosticsActivity extends Activity {
                 testThread = null;
                 testReport = result;
                 test.setEnabled(true);
-                test.setText("Test 1× OIS and ultrawide EIS");
+                test.setText(REAR_LENS_TEST);
                 refreshReport();
             });
         }, "CameraStabilizationTest");
@@ -201,7 +202,7 @@ public final class FairphoneDiagnosticsActivity extends Activity {
 
     private void launchSweep() {
         if (testThread != null) {
-            Toast.makeText(this, "Wait for the stabilization test to finish.", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "Wait for the rear lens test to finish.", Toast.LENGTH_SHORT).show();
             return;
         }
         try {
@@ -227,7 +228,7 @@ public final class FairphoneDiagnosticsActivity extends Activity {
                 .append(Build.VERSION.SDK_INT).append('\n')
                 .append("\nPixel Camera mode tests\n")
                 .append(FairphoneSweepReport.display(this))
-                .append("\nCamera2 stabilization tests\n")
+                .append("\nCamera2 rear lens and stabilization tests\n")
                 .append(latestTest == null ? "Run the test above to check both rear lenses.\n" : latestTest)
                 .append("\nPixel Camera stabilization readings\n")
                 .append(FairphoneDiagnosticsConsent.enabled() ? FairphoneStabilization.readPixelReport(this)

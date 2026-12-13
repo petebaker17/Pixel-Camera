@@ -48,10 +48,12 @@ final class FairphoneStabilizationTest {
         CameraManager manager = activity.getSystemService(CameraManager.class);
         if (manager == null) return "Android camera service unavailable.\n";
 
-        HandlerThread thread = new HandlerThread("StabilizationResults");
+        HandlerThread thread = new HandlerThread("RearCameraTestResults");
         thread.start();
         Handler handler = new Handler(thread.getLooper());
+        String handoff = "";
         try {
+            handoff = FairphoneLensHandoffTest.run(manager, handler) + "\n";
             List<Lens> rearCameras = new ArrayList<>();
             for (String id : manager.getCameraIdList()) {
                 CameraCharacteristics info = manager.getCameraCharacteristics(id);
@@ -67,14 +69,14 @@ final class FairphoneStabilizationTest {
                     .filter(lens -> Double.isFinite(lens.focalRatio))
                     .min(Comparator.comparingDouble(lens -> logicalMain == null ? -lens.focalRatio
                             : Math.abs(lens.focalRatio - logicalMain.focalRatio))).orElse(logicalMain);
-            if (main == null) return "Could not identify the rear 1× camera from Camera2.\n";
+            if (main == null) return handoff + "Could not identify the rear 1× camera from Camera2.\n";
             String mainReport = measure(manager, handler, main, false);
             Lens wide = findUltrawide(manager, rearCameras, main.focalRatio);
             String wideReport = wide == null ? "No verifiable ultrawide video route exposed to Camera2.\n"
                     : measure(manager, handler, wide, true);
-            return "Main 1× OIS test\n" + mainReport + "\nUltrawide EIS test\n" + wideReport;
+            return handoff + "Main 1× OIS test\n" + mainReport + "\nUltrawide EIS test\n" + wideReport;
         } catch (CameraAccessException | RuntimeException exception) {
-            return "Could not read cameras. " + exception + "\n";
+            return handoff + "Could not read cameras. " + exception + "\n";
         } finally {
             thread.quitSafely();
         }
@@ -274,7 +276,7 @@ final class FairphoneStabilizationTest {
         }
     }
 
-    private static <T extends AutoCloseable> void closeResult(CompletableFuture<T> result) {
+    static <T extends AutoCloseable> void closeResult(CompletableFuture<T> result) {
         if (result.cancel(false) || result.isCompletedExceptionally()) return;
         try {
             result.getNow(null).close();

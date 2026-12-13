@@ -72,6 +72,12 @@ On FP4 the existing on-device Magic Capture route backs Google's original shutte
 
 The log also shows repeated HAL stream configuration failures in Video, a Slow Motion profile selected at 30 fps, missing Google Photos and Wear integrations, and unavailable Tensor/OpenCL delegates. Video and high-speed profiles still need testing with the actual session output combination. The Android 15 log shows Google using software or OpenGL where its own fallback is available.
 
+## Continuous rear zoom on Fairphone 4
+
+In stock Pixel Camera 11.3.038.1025013078.20, Photo's `knc` zoom command uses `sde` and `Choreographer` to ease the zoom ratio over successive frames. `vjr` applies Camera2 `CONTROL_ZOOM_RATIO` within the advertised logical camera range, and `qcu` reads the active physical camera ID. The logical capture session can stay open as the HAL switches sensors. The build also has support for attaching RAW streams to specific physical cameras.
+
+The stock Fairphone Camera `v7.00.04.0007.8.0` selects rear `SAT` using the OEM camera type. Its `BackAutoSatMode` updates zoom through the existing session. `ZoomRequestTemplate` sets the float request `com.fp.camera.zoomRatio` and `SCALER_CROP_REGION`, and `BasePhotoModule` reads back the vendor ratio from the capture result. The FP4 `.44` log shows logical camera ID 3 with physical IDs 0 and 2 and a standard Android zoom range of 1× to 8×. Preview 1.1.46 probes the OEM request through the patched package. The production Photo handoff still uses the existing per-lens RAW sessions until testing identifies a logical stream configuration that supports the handoff and produces usable RAW for Google HDR+.
+
 ## Install and test
 
 1. Download `pixel-camera-fairphone-preview.mpp` from a [Fairphone 4 and 5 prerelease](https://github.com/petebaker17/Pixel-Camera/releases) and add it as a **local** Morphe source. Select the preview as the source for this patching run.
@@ -84,6 +90,8 @@ The log also shows repeated HAL stream configuration failures in Video, a Slow M
 Open **Settings → Diagnostics** in the Fairphone preview. If Camera crashes before Settings opens, launch **Camera diagnostics** from the app drawer. The first camera permission request offers optional local collection of startup checkpoints and stabilization results. You can change this later with **Collect camera diagnostics**.
 
 **Run camera test** exercises Photo, Video, available lens switches, and exposed modes through Pixel Camera's existing controls. It checks for fresh Camera2 results and a saved MediaStore item for automated captures. The test saves real photos and short clips to the gallery. Place the phone in front of a test scene, and keep Camera in the foreground while it runs. Some modes, including Panorama and Photo Sphere, report a preview check because a completed capture needs movement. Settings checks open the native screen and option picker. The report retains the last step if Camera closes.
+
+**Test rear lens handoff and stabilization** tests 1× → 0.6× → 1× in one Camera2 session when the logical camera exposes a suitable zoom request. Point the phone at a well-lit scene. The report records the active sensor, preview frame timing, and RAW samples at each optical stop when the HAL accepts the stream combination. This test saves no photos.
 
 Use **Copy report** or **Share report** to review and send the report. **Open GitHub issues** opens a new issue form where you can paste the report you copied. Nothing is uploaded by the test.
 

@@ -143,6 +143,9 @@ def build(args):
                                 "com/google/android/apps/camera/preview/bufferflinger/SurfaceControlBufferFlinger",
                                 "com/google/android/apps/camera/ui/modeswitcher/ModeSwitcher",
                                 "com/google/android/patch/cameralooks/PhotoZoom",
+                                "com/google/android/patch/cameralooks/FairphoneLensHandoffTest",
+                                "com/google/android/patch/cameralooks/FairphoneLensHandoffTest$Output",
+                                "com/google/android/patch/cameralooks/FairphoneDiagnosticsActivity",
                                 "com/google/android/patch/cameralooks/TomteCaptureOptions",
                                 "com/google/android/patch/cameralooks/TomteCameraSettings",
                                 "com/google/android/apps/camera/keepalive/KeepAliveBroadcastReceiver"]
