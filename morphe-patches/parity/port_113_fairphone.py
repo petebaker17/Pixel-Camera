@@ -203,13 +203,19 @@ def patch_photo_lens_switch(primary):
     replace_once(module, "    .locals 2", (
         "    .locals 2\n\n    invoke-direct {p0}, Lord;->patchRemovePhotoLens()V"
     ), ".method protected final ht()V")
-    reuse = '    const-string v0, "Reusing existing camera."'
-    replace_once(module, reuse, (
+    # v3 becomes the constructor receiver for Loqi after this check.
+    reuse = (
+        "    new-instance v3, Loqi;\n\n"
+        '    const-string v0, "Reusing existing camera."'
+    )
+    replace_once(module, "    :cond_9\n" + reuse, (
+        "    :cond_9\n"
         "    invoke-virtual {v0}, Lord;->c()Lphp;\n"
         "    move-result-object v3\n"
         "    if-nez v3, :skip_photo_lens_refresh\n"
         "    invoke-direct {v0}, Lord;->patchUpdatePhotoLens()V\n\n"
-        "    :skip_photo_lens_refresh\n" + reuse
+        "    :skip_photo_lens_refresh\n"
+        + reuse
     ), ".method public final d(Lphp;Loqr;Ladvm;)Ljava/lang/Object;")
     ready = (
         "    sget-object v5, Lors;->b:Lors;\n\n"
