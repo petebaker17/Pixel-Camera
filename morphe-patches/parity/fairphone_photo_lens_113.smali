@@ -85,7 +85,7 @@
 .end method
 
 .method private final patchUpdatePhotoLens()V
-    .locals 6
+    .locals 5
 
     const/4 v0, 0x0
     iput-boolean v0, p0, Lord;->patchPhotoSwitchPending:Z
@@ -117,19 +117,14 @@
     if-lez v4, :clear
 
     iget v4, p0, Lord;->patchPhotoRequestedZoom:F
-    const/4 v5, 0x0
-    iput v5, p0, Lord;->patchPhotoRequestedZoom:F
-    move v5, v4
-    move v4, v2
-    move-object v2, v1
+    const/4 v1, 0x0
+    iput v1, p0, Lord;->patchPhotoRequestedZoom:F
     move-object v1, p0
     new-instance v0, @PHOTO_ZOOM@
-    invoke-direct/range {v0 .. v5}, @PHOTO_ZOOM@-><init>(Ljava/lang/Object;Ljava/lang/String;FZF)V
+    invoke-direct {v0, v1, v3, v2, v4}, @PHOTO_ZOOM@-><init>(Ljava/lang/Object;FZF)V
     iget-object v1, p0, Lord;->U:Lkow;
-    move-object v2, v1
     iget-object v1, v1, Lkow;->patchPhotoZoom:Lcaw;
     invoke-interface {v1, v0}, Lcaw;->h(Ljava/lang/Object;)V
-    invoke-virtual {v2}, Lkow;->patchRestorePhotoZoom()V
     return-void
 
     :clear
@@ -143,7 +138,13 @@
     iget-boolean v0, p0, Lixd;->t:Z
     if-eqz v0, :done
     iget-boolean v0, p0, Lord;->patchPhotoSwitchPending:Z
-    if-nez v0, :handled
+    if-eqz v0, :check_lens
+    iget-boolean v0, p0, Lord;->patchPhotoUseUltrawide:Z
+    if-ne v0, p1, :handled
+    iput p2, p0, Lord;->patchPhotoRequestedZoom:F
+    goto :handled
+
+    :check_lens
     iget-boolean v0, p0, Lord;->patchPhotoUseUltrawide:Z
     if-eq v0, p1, :done
     iget-object v0, p0, Lord;->n:Ljuz;

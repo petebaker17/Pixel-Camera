@@ -954,12 +954,17 @@ def patch_photo_lens_switch(primary):
         "    :skip_photo_lens_refresh\n"
         + reuse
     ), ".method public final d(Lphp;Loqr;Ladvm;)Ljava/lang/Object;")
+    session = "    iput-object v6, v1, Lord;->K:Lorg;"
+    replace_once(module, session, session + (
+        "\n\n    invoke-direct {v1}, Lord;->patchUpdatePhotoLens()V"
+    ), ".method public final R(Lphh;Loqr;Lphh;Ladvm;)Ljava/lang/Object;")
     ready = (
         "    sget-object v5, Lors;->b:Lors;\n\n"
         "    invoke-interface {v0, v5}, Luwc;->a(Ljava/lang/Object;)V"
     )
     replace_once(module, ready, ready + (
-        "\n\n    invoke-direct {v1}, Lord;->patchUpdatePhotoLens()V"
+        "\n\n    iget-object v0, v1, Lord;->U:Lkow;\n"
+        "    invoke-virtual {v0}, Lkow;->patchRestorePhotoZoom()V"
     ), ".method public final R(Lphh;Loqr;Lphh;Ladvm;)Ljava/lang/Object;")
     methods = Path(__file__).with_name("fairphone_photo_lens_113.smali").read_text(encoding="utf-8")
     with module.open("a", encoding="utf-8") as out:
@@ -1007,16 +1012,16 @@ def patch_native_photo_zoom(primary, secondary):
     ))
 
     gesture = ".method public final b(F)V"
-    stock_zoom = "    iget v3, v0, Lkmz;->a:F"
-    replace_once(coordinator, stock_zoom, (
-        "    invoke-virtual {v1, v0}, Lknd;->patchSyncPinchZoom(Lkmz;)V\n\n" + stock_zoom
+    pinch_model = "    iget-object v1, v0, Lkmz;->b:Lknd;"
+    replace_once(coordinator, pinch_model, pinch_model + (
+        "\n\n    invoke-virtual {v1, v0, p1}, Lknd;->patchHandlePhotoPinch(Lkmz;F)Z\n"
+        "    move-result v2\n"
+        "    if-nez v2, :goto_0"
     ), gesture)
-    clamp = "    invoke-static {v3, v4, v2}, Ladyd;->f(FFF)F"
-    replace_once(coordinator, clamp, (
-        "    invoke-virtual {v1, v3}, Lknd;->patchPinchHandoff(F)Z\n"
-        "    move-result v5\n"
-        "    if-nez v5, :goto_0\n\n" + clamp
-    ), gesture)
+    pinch_start = "    iput v3, v1, Lkmz;->a:F"
+    replace_once(coordinator, pinch_start, pinch_start + (
+        "\n\n    invoke-virtual {v2, v1}, Lknd;->patchBeginPhotoPinch(Lkmz;)V"
+    ), ".method public final c()V")
     with coordinator.open("a", encoding="utf-8") as out:
         out.write("""
 .method public final patchRestorePhotoZoom()V
@@ -1052,20 +1057,23 @@ def patch_native_photo_zoom(primary, secondary):
     replace_once(model, zoom_ready, zoom_ready + (
         "\n\n    invoke-virtual {v0}, Lknd;->patchRestorePhotoZoom()V"
     ), ".method public final o(Lkli;)V")
-    scale_label = (
-        "    invoke-static/range {v2 .. v8}, Lhml;->B(FFFFLkmh;Lqoc;Landroid/util/Range;)F\n\n"
-        "    move-result p0"
-    )
-    replace_once(model, scale_label, scale_label.removesuffix("p0") + (
-        "v2\n\n    invoke-direct {p0, v2}, Lknd;->patchZoomDisplayRatio(F)F\n"
-        "    move-result p0"
+    scale_label = "    invoke-static/range {v2 .. v8}, Lhml;->B(FFFFLkmh;Lqoc;Landroid/util/Range;)F\n\n    move-result p0"
+    replace_once(model, scale_label, (
+        "    invoke-direct {p0, v2}, Lknd;->patchZoomDisplayRatio(F)F\n"
+        "    move-result p0\n"
+        "    const/4 p1, 0x0\n"
+        "    cmpl-float p1, p0, p1\n"
+        "    if-lez p1, :photo_ratio_ready\n\n" + scale_label + "\n\n    :photo_ratio_ready"
     ), ".method public final G(FI)Ljava/lang/String;")
+    patch_photo_zoom_slider(primary, model, coordinator)
+    # The Camera 11.3 primary DEX is at its method-reference limit.
+    (primary / "akm.smali").rename(primary.parent / "smali_classes3/akm.smali")
     methods = Path(__file__).with_name("fairphone_photo_zoom_113.smali").read_text(encoding="utf-8")
     with model.open("a", encoding="utf-8") as out:
         out.write("\n" + methods.replace("@PHOTO_ZOOM@", PHOTO_ZOOM))
 
     # The stock toggle row renders these labels and sends a button index. The
-    # view model still owns its original digital stops, slider and zoom range.
+    # view model still owns the rendering and animation of the zoom controls.
     row = secondary / "klv.smali"
     replace_once(row, (
         "    iget-object v0, p0, Lknd;->T:Lcjh;\n\n"
@@ -1089,6 +1097,54 @@ def patch_native_photo_zoom(primary, secondary):
         replace_once(transition, f"    invoke-virtual {{v1}}, Lknd;->e()I\n\n    move-result {register}", (
             f"    invoke-virtual {{v1}}, Lknd;->patchZoomIndex()I\n\n    move-result {register}"
         ), ".method public static final i(Lknd;Laib;FLcla;Lbza;I)V")
+
+
+def patch_photo_zoom_slider(primary, model, coordinator):
+    # Build the stock ruler using local equivalents of the shared optical scale.
+    # Camera2 still receives the physical lens's own request ratio.
+    slider = ".method public final o(Lkli;)V"
+    bounds = "    iget v1, v7, Lkli;->d:F\n\n    iget v3, v7, Lkli;->e:F"
+    replace_once(model, bounds, bounds + (
+        "\n\n    invoke-virtual {v0, v1}, Lknd;->patchSliderMin(F)F\n    move-result v1\n"
+        "    invoke-virtual {v0, v3}, Lknd;->patchSliderMax(F)F\n    move-result v3"
+    ), slider)
+    source = model.read_text(encoding="utf-8")
+    start = source.index(bounds, source.index(slider))
+    end = source.index("    :cond_1e", start)
+    slider_source = source[start:end]
+    for register in ("v1", "v3", "v4", "v5"):
+        read = f"    iget-object {register}, v10, Lkou;->e:Labou;"
+        slider_source = slider_source.replace(read, read + (
+            f"\n    invoke-direct {{v0, {register}}}, Lknd;->patchSliderStops(Ljava/util/List;)Ljava/util/List;"
+            f"\n    move-result-object {register}"
+        ))
+    model.write_text(source[:start] + slider_source + source[end:], encoding="utf-8")
+
+    for name, instance, lower, upper, params in (
+        ("kna", "p0", "v3", "p2", "{v0, v1, v3, p2, v2}"),
+        ("akm", "v0", "v6", "v2", "{v4, v5, v6, v2, v1}"),
+        ("kow", "v2", "v10", "v12", "{v7, v8, v10, v12, v11}"),
+    ):
+        read = f"    invoke-static {params}, Lhml;->P(DFFLpqw;)Ljava/lang/Float;"
+        replace_once(primary / f"{name}.smali", read, (
+            f"    invoke-virtual {{{instance}, {lower}}}, Lknd;->patchSliderMin(F)F\n"
+            f"    move-result {lower}\n"
+            f"    invoke-virtual {{{instance}, {upper}}}, Lknd;->patchSliderMax(F)F\n"
+            f"    move-result {upper}\n\n" + read
+        ))
+    submit = "    invoke-virtual {p0, p2, p1, p3}, Lknd;->x(FLjava/lang/Float;Ltcl;)V"
+    replace_once(primary / "kna.smali", submit, (
+        "    invoke-virtual {p0, p2}, Lknd;->patchSliderHandoff(F)Z\n"
+        "    move-result v0\n"
+        "    if-nez v0, :cond_8\n\n" + submit
+    ))
+    next_stop = "    if-nez v3, :cond_4\n\n    invoke-virtual {v9}, Ljava/lang/Float;->floatValue()F"
+    replace_once(coordinator, next_stop, (
+        "    invoke-virtual {v2, v13}, Lknd;->patchSliderHandoff(F)Z\n"
+        "    move-result v4\n"
+        "    if-nez v4, :goto_0\n"
+        "    if-nez v3, :cond_4\n\n    invoke-virtual {v9}, Ljava/lang/Float;->floatValue()F"
+    ))
 
 
 def allow_fairphone_tuning_fallback(init):

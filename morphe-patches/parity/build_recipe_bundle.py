@@ -143,6 +143,7 @@ def build(args):
                                 "com/google/android/apps/camera/preview/bufferflinger/SurfaceControlBufferFlinger",
                                 "com/google/android/apps/camera/ui/modeswitcher/ModeSwitcher",
                                 "com/google/android/patch/cameralooks/PhotoZoom",
+                                "kna", "akm",
                                 "com/google/android/patch/cameralooks/FairphoneLensHandoffTest",
                                 "com/google/android/patch/cameralooks/FairphoneLensHandoffTest$Output",
                                 "com/google/android/patch/cameralooks/FairphoneDiagnosticsActivity",

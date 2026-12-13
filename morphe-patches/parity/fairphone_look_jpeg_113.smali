@@ -37,9 +37,6 @@
     const/4 v8, 0x0
     const/4 v9, 0x0
     const/4 v12, 0x0
-    const-string v11, "source-rgb"
-    invoke-static {v6, v11, v0, v2}, @HELPER@->patchProbeLookRgb(ILjava/lang/String;@RGB@Laaeb;)V
-
     :try_start_look
     const-string v11, "copy-rgb"
     invoke-virtual {v0}, @RGB@->d()I
@@ -61,22 +58,18 @@
     if-eqz v10, :release_copy
     invoke-virtual {v7}, @IMAGE@->f()@RGB@
     move-result-object v9
-    invoke-static {v6, v11, v9, v2}, @HELPER@->patchProbeLookRgb(ILjava/lang/String;@RGB@Laaeb;)V
 
     const-string v11, "graded-rgb"
     invoke-static {v9, v4}, @HELPER@->gradeCapturedRgb(@RGB@[F)V
-    invoke-static {v6, v11, v9, v2}, @HELPER@->patchProbeLookRgb(ILjava/lang/String;@RGB@Laaeb;)V
 
     const-string v11, "finished-rgb"
     invoke-static {v9, v13, v14, v4}, @HELPER@->finishJpegRgb(@RGB@FF[F)V
-    if-eqz v5, :probe_finished
+    if-eqz v5, :encode_look
     move-object/from16 v3, p3
     invoke-static {v2, v3}, @HELPER@->photoTimestampOrientation(Laaeb;@METADATA@)I
     move-result v15
     invoke-static {v9, v15, v5}, @HELPER@->stampJpegRgb(@RGB@ILjava/lang/String;)V
-    :probe_finished
-    invoke-static {v6, v11, v9, v2}, @HELPER@->patchProbeLookRgb(ILjava/lang/String;@RGB@Laaeb;)V
-
+    :encode_look
     const-string v11, "look-encoded"
     move-object/from16 p0, v9
     invoke-static/range {p0 .. p7}, @HELPER@->patchEncodeRgbWithControls(@RGB@@OPTIONS@Laaeb;@METADATA@FFFI)[B
