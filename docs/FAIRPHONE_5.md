@@ -72,6 +72,12 @@ On FP4 the existing on-device Magic Capture route backs Google's original shutte
 
 The log also shows repeated HAL stream configuration failures in Video, a Slow Motion profile selected at 30 fps, missing Google Photos and Wear integrations, and unavailable Tensor/OpenCL delegates. Video and high-speed profiles still need testing with the actual session output combination. The Android 15 log shows Google using software or OpenGL where its own fallback is available.
 
+## Black Photo output in preview 1.1.45
+
+The FP4's regular Photo shot on camera ID 0 reached the original HDR+ finish and returned `kRgba`. Pixel Camera's first JPEG probe, before rotation or Looks, sampled black. The `.45` RAW10 samples were near the sensor black level (mean 63–64, black level 63–64 out of 1023), while earlier `.44` shots had RAW means of 136–171 and also produced black JPEGs.
+
+The `.44` and `.45` logs both contain a DMA-BUF heap failure with the same native stack. With the matching stock `libgcastartup.so` (build ID `161e6b0761662560805cd94e575570a4`), the stack resolves to `RunMergeCpu`, Sabre's `spatial_merge.cc`, and `GxpImageAllocator`. The allocator returns a null address when the Pixel DMA-BUF heap is unavailable. Preview 1.1.47 redirects Sabre's three merged output allocation calls to Google's aligned CPU `ImageSampleAllocator`. The camera still feeds the existing RAW path into the same merge and finish stages. Verify on the FP4 by taking a well-lit 1× shot with the Original Look and opening the saved JPEG.
+
 ## Continuous rear zoom on Fairphone 4
 
 In stock Pixel Camera 11.3.038.1025013078.20, Photo's `knc` zoom command uses `sde` and `Choreographer` to ease the zoom ratio over successive frames. `vjr` applies Camera2 `CONTROL_ZOOM_RATIO` within the advertised logical camera range, and `qcu` reads the active physical camera ID. The logical capture session can stay open as the HAL switches sensors. The build also has support for attaching RAW streams to specific physical cameras.

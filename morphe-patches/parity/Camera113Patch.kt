@@ -50,6 +50,15 @@ private fun patchFairphoneStartupLibrary(library: File) {
         // Gcam_Create still attempts AION initialization in the constructor's optional mode.
         Arm64InstructionEdit(0x32a4f0c, 0x21008052, 0x01008052),
 
+        // RunMergeCpu reaches Sabre spatial_merge.cc, which still selects GxpImageAllocator
+        // for its merged output. On FP4 that allocator returns null after failing to open
+        // its DMA-BUF heap. These three calls select the buffer allocator for the planar
+        // and interleaved outputs. Use Google's built-in ImageSampleAllocator (0x72cac94),
+        // which implements the same allocation and release interface with aligned CPU memory.
+        Arm64InstructionEdit(0x4f0c298, 0x0c241694, 0x7ffa8e94.toInt()),
+        Arm64InstructionEdit(0x4f0c53c, 0x63231694, 0xd6f98e94.toInt()),
+        Arm64InstructionEdit(0x4f0c78c, 0xcf221694.toInt(), 0x42f98e94),
+
         // MergeShot has already merged the RAW frames when it builds its logged MakerNote thumbnail.
         // x8 holds the source view's CPU address at 0x32dafb4. If it is null, take the
         // existing no-thumbnail path to 0x32db110, before any thumbnail allocation.
