@@ -53,7 +53,7 @@ final class FairphoneStabilizationTest {
         Handler handler = new Handler(thread.getLooper());
         String handoff = "";
         try {
-            handoff = FairphoneLensHandoffTest.run(manager, handler) + "\n";
+            handoff = FairphoneLensHandoffTest.run(activity, manager, handler) + "\n";
             List<Lens> rearCameras = new ArrayList<>();
             for (String id : manager.getCameraIdList()) {
                 CameraCharacteristics info = manager.getCameraCharacteristics(id);

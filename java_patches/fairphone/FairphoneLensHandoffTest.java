@@ -1,7 +1,7 @@
 package com.google.android.patch.cameralooks;
 
+import android.content.Context;
 import android.graphics.ImageFormat;
-import android.graphics.Rect;
 import android.hardware.camera2.CameraAccessException;
 import android.hardware.camera2.CameraCaptureSession;
 import android.hardware.camera2.CameraCharacteristics;
@@ -20,6 +20,7 @@ import android.os.Handler;
 import android.util.Range;
 import android.util.Size;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -34,18 +35,20 @@ import java.util.concurrent.TimeoutException;
 final class FairphoneLensHandoffTest {
     private static final int TIMEOUT_SECONDS = 4;
     private static final int PREVIEW_PIXELS = 1024 * 768;
-    private static final String FAIRPHONE_ZOOM = "com.fp.camera.zoomRatio";
     private static final String CAMERA_TYPE = "com.tct.config.caminfo.cameraType";
-    private static final float[] ZOOM_SWEEP = {1f, .95f, .85f, .75f, .65f, .6f, .65f, .75f, .85f, .95f, 1f};
+    private static final float MIN_ZOOM = FairphoneLogicalZoom.MIN_ZOOM;
+    private static final float[] ZOOM_SWEEP = {1f, .95f, .85f, .75f, .65f, MIN_ZOOM, .65f, .75f, .85f, .95f, 1f, 2f};
 
     private FairphoneLensHandoffTest() {}
 
-    static String run(CameraManager manager, Handler handler) throws InterruptedException {
+    static String run(Context context, CameraManager manager, Handler handler) throws InterruptedException {
         StringBuilder report = new StringBuilder("Rear lens handoff (one Camera2 session)\n");
         CompletableFuture<CameraDevice> opened = new CompletableFuture<>();
         try {
             Topology topology = findTopology(manager);
-            if (topology == null) return report.append("No logical rear camera with a wide and ultrawide sensor.\n").toString();
+            if (topology == null) {
+                return report.append("No logical rear camera with a wide and ultrawide sensor.\n").toString();
+            }
             report.append("Logical ID ").append(topology.logical.id).append(", optical IDs ")
                     .append(topology.wide.id).append(" (wide), ").append(topology.ultrawide.id)
                     .append(" (ultrawide), advertised zoom ")
@@ -79,6 +82,17 @@ final class FairphoneLensHandoffTest {
                 }
             });
             CameraDevice camera = opened.get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
+            if (FairphoneCompatibility.usePlaneBackedRaw()) {
+                boolean ready = zoom != null && zoom.vendor != null && zoom.result != null
+                        && testPixelPhotoStreams(camera, handler, topology, zoom, report);
+                try {
+                    FairphoneLogicalZoom.recordEvidence(context, topology.logical.id, ready);
+                    report.append(ready ? "Single-session rear Photo enabled for the next Photo start.\n"
+                            : "Single-session rear Photo still needs working zoom and RAW from both lenses.\n");
+                } catch (IOException | RuntimeException exception) {
+                    report.append("Could not save the Photo route test: ").append(exception).append('\n');
+                }
+            }
             if (zoom != null) {
                 probe(camera, handler, "Logical preview zoom sweep", List.of(logical), List.of(), zoom, report);
                 StreamSpec logicalRaw = logicalRaw(topology.logical);
@@ -113,6 +127,25 @@ final class FairphoneLensHandoffTest {
 
     private static boolean probe(CameraDevice camera, Handler handler, String label, List<StreamSpec> preview,
             List<StreamSpec> raw, ZoomControl zoom, StringBuilder report) throws InterruptedException {
+        return probe(camera, handler, label, preview, raw, zoom, null, report);
+    }
+
+    private static boolean testPixelPhotoStreams(CameraDevice camera, Handler handler, Topology topology,
+            ZoomControl zoom, StringBuilder report) throws InterruptedException {
+        Lens lens = topology.logical;
+        StreamSpec preview = requiredOutput(lens, ImageFormat.PRIVATE, new Size(1440, 1080));
+        StreamSpec metering = requiredOutput(lens, ImageFormat.YUV_420_888, new Size(1024, 768));
+        StreamSpec raw = requiredOutput(lens, ImageFormat.RAW10, new Size(4000, 3000));
+        return probe(camera, handler, "Pixel Photo preview + metering + RAW10", List.of(preview, metering),
+                List.of(raw), zoom, topology, report);
+    }
+
+    private static StreamSpec requiredOutput(Lens lens, int format, Size size) {
+        return new StreamSpec(lens.id, null, format, Arrays.asList(lens.sizes(format)).contains(size) ? size : null);
+    }
+
+    private static boolean probe(CameraDevice camera, Handler handler, String label, List<StreamSpec> preview,
+            List<StreamSpec> raw, ZoomControl zoom, Topology proof, StringBuilder report) throws InterruptedException {
         report.append(label).append('\n');
         List<StreamSpec> streams = new ArrayList<>(preview);
         streams.addAll(raw);
@@ -154,29 +187,44 @@ final class FairphoneLensHandoffTest {
                 awaitFrames(previews);
                 if (!rawOutputs.isEmpty()) {
                     stage = "RAW capture while preview is active";
-                    captureRaw(camera, session, handler, previews, rawOutputs, null, 1f, report);
+                    captureRaw(camera, session, handler, previews, rawOutputs, null, 1f, null, report);
                 } else {
                     Thread.sleep(350);
                 }
             } else {
+                boolean verified = true;
                 for (int i = 0; i < ZOOM_SWEEP.length; i++) {
                     float ratio = ZOOM_SWEEP[i];
                     stage = "preview at " + ratio + "×";
                     Output viewfinder = previews.get(0);
                     int before = viewfinder.frameCount();
-                    CompletableFuture<Void> nextFrame = viewfinder.nextFrame();
+                    List<CompletableFuture<Void>> frames = new ArrayList<>();
+                    for (Output previewOutput : previews) frames.add(previewOutput.nextFrame());
                     zoom.apply(request, ratio);
                     Results results = new Results(3);
                     session.setRepeatingRequest(request.build(), results, handler);
                     TotalCaptureResult result = results.await();
-                    nextFrame.get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
+                    CompletableFuture.allOf(frames.toArray(CompletableFuture<?>[]::new))
+                            .get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
                     report.append("  Requested ").append(ratio).append("× ").append(zoom.describe(result))
                             .append(" preview frames +").append(viewfinder.frameCount() - before).append('\n');
-                    if (!rawOutputs.isEmpty() && (i == 0 || ratio == .6f)) {
+                    if (proof != null) {
+                        verified &= zoom.matchesRatio(result, ratio);
+                        if (i == 0 || ratio == MIN_ZOOM || ratio == 2f) {
+                            verified &= expectedSensor(proof, ratio).equals(activeSensor(result));
+                        }
+                    }
+                    if (!rawOutputs.isEmpty() && (i == 0 || ratio == MIN_ZOOM || (proof != null && ratio == 2f))) {
                         stage = "RAW capture at " + ratio + "×";
                         Output activeRaw = rawOutputs.get(ratio < 1f ? rawOutputs.size() - 1 : 0);
-                        captureRaw(camera, session, handler, previews, List.of(activeRaw), zoom, ratio, report);
+                        boolean usable = captureRaw(camera, session, handler, previews, List.of(activeRaw),
+                                zoom, ratio, proof, report);
+                        if (proof != null) verified &= usable;
                     }
+                }
+                if (!verified) {
+                    report.append("  The zoom results or RAW samples did not establish Pixel Photo compatibility.\n");
+                    return false;
                 }
             }
             report.append("  All configured outputs produced frames.\n");
@@ -197,14 +245,14 @@ final class FairphoneLensHandoffTest {
         return false;
     }
 
-    private static void captureRaw(CameraDevice camera, CameraCaptureSession session, Handler handler,
-            List<Output> previews, List<Output> raw, ZoomControl zoom, float ratio, StringBuilder report)
+    private static boolean captureRaw(CameraDevice camera, CameraCaptureSession session, Handler handler,
+            List<Output> previews, List<Output> raw, ZoomControl zoom, float ratio, Topology proof, StringBuilder report)
             throws CameraAccessException, InterruptedException, ExecutionException, TimeoutException {
         CaptureRequest.Builder shot = camera.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE);
         if (zoom != null) zoom.apply(shot, ratio);
         for (Output output : previews) shot.addTarget(output.reader.getSurface());
         for (Output output : raw) shot.addTarget(output.reader.getSurface());
-        List<CompletableFuture<String>> samples = new ArrayList<>();
+        List<CompletableFuture<RawSample>> samples = new ArrayList<>();
         for (Output output : raw) samples.add(output.nextSample());
         Results results = new Results(1);
         session.capture(shot.build(), results, handler);
@@ -213,9 +261,24 @@ final class FairphoneLensHandoffTest {
                 .append(result.getPhysicalCameraResults().keySet());
         if (zoom != null) report.append(' ').append(zoom.describe(result));
         report.append('\n');
+        boolean usable = proof == null || (zoom.matchesRatio(result, ratio)
+                && expectedSensor(proof, ratio).equals(activeSensor(result)));
+        float blackLevel = 0f;
+        float[] levels = result.get(CaptureResult.SENSOR_DYNAMIC_BLACK_LEVEL);
+        if (levels != null) for (float level : levels) blackLevel = Math.max(blackLevel, level);
+        else if (proof != null) {
+            var pattern = proof.logical.info.get(CameraCharacteristics.SENSOR_BLACK_LEVEL_PATTERN);
+            if (pattern != null) {
+                for (int i = 0; i < 4; i++) blackLevel = Math.max(blackLevel, pattern.getOffsetForIndex(i % 2, i / 2));
+            }
+        }
         for (int i = 0; i < raw.size(); i++) {
-            String sample = samples.get(i).get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
+            RawSample sample = samples.get(i).get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
             report.append("    RAW ID ").append(raw.get(i).spec.id).append(' ').append(sample).append('\n');
+            if (proof != null) {
+                usable &= sample.stats.hasSceneSignal(blackLevel)
+                        && Long.valueOf(sample.timestamp).equals(result.get(CaptureResult.SENSOR_TIMESTAMP));
+            }
         }
         int[] atCapture = previews.stream().mapToInt(Output::frameCount).toArray();
         Thread.sleep(350);
@@ -225,36 +288,38 @@ final class FairphoneLensHandoffTest {
                         .append(" in the first 350 ms after RAW arrived.\n");
             }
         }
+        return usable;
+    }
+
+    private static String expectedSensor(Topology proof, float ratio) {
+        return ratio < 1f ? proof.ultrawide.id : proof.wide.id;
+    }
+
+    private static String activeSensor(TotalCaptureResult result) {
+        return result.get(CaptureResult.LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID);
     }
 
     private static ZoomControl zoomControl(CameraCharacteristics info, StringBuilder report) {
-        CaptureRequest.Key<Float> request = info.getAvailableCaptureRequestKeys().stream()
-                .filter(key -> FAIRPHONE_ZOOM.equals(key.getName()))
-                .map(FairphoneLensHandoffTest::floatRequest).findFirst().orElse(null);
-        CaptureResult.Key<?> result = info.getAvailableCaptureResultKeys().stream()
-                .filter(key -> FAIRPHONE_ZOOM.equals(key.getName())).findFirst().orElse(null);
-        report.append("Fairphone zoom key ").append(FAIRPHONE_ZOOM).append(" request=")
-                .append(request != null).append(" result=").append(result != null).append('\n');
-        Rect active = info.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE);
-        if (request != null && active != null) return new ZoomControl(request, result, active);
+        FairphoneLogicalZoom.VendorControl vendor = FairphoneLogicalZoom.vendorControl(info);
+        report.append("Fairphone zoom key ").append(FairphoneLogicalZoom.VENDOR_ZOOM).append(" request=")
+                .append(vendor != null).append(" result=").append(vendor != null && vendor.result() != null).append('\n');
+        if (vendor != null) return new ZoomControl(vendor, vendor.result());
         Range<Float> range = info.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE);
-        if (range != null && range.contains(.6f) && range.contains(1f)) {
-            return new ZoomControl(CaptureRequest.CONTROL_ZOOM_RATIO, CaptureResult.CONTROL_ZOOM_RATIO, null);
+        if (range != null && range.contains(MIN_ZOOM) && range.contains(2f)) {
+            return new ZoomControl(null, CaptureResult.CONTROL_ZOOM_RATIO);
         }
         report.append("No exposed request for a 1× to 0.6× sweep on the logical camera.\n");
         return null;
     }
 
-    @SuppressWarnings("unchecked") // The FP4 request key is a float in the OEM APK.
-    private static CaptureRequest.Key<Float> floatRequest(CaptureRequest.Key<?> key) {
-        return (CaptureRequest.Key<Float>) key;
-    }
-
-    private record ZoomControl(CaptureRequest.Key<Float> request, CaptureResult.Key<?> result, Rect activeArray) {
+    private record ZoomControl(FairphoneLogicalZoom.VendorControl vendor, CaptureResult.Key<?> result) {
         void apply(CaptureRequest.Builder builder, float ratio) {
-            builder.set(request, ratio);
-            // On FP4, the SAT request uses the full crop for ratios at or below 1×.
-            if (activeArray != null) builder.set(CaptureRequest.SCALER_CROP_REGION, activeArray);
+            if (vendor != null) vendor.apply(builder, ratio);
+            else builder.set(CaptureRequest.CONTROL_ZOOM_RATIO, ratio);
+        }
+
+        boolean matchesRatio(TotalCaptureResult capture, float wanted) {
+            return result != null && capture.get(result) instanceof Float actual && Math.abs(actual - wanted) <= .025f;
         }
 
         String describe(TotalCaptureResult capture) {
@@ -388,12 +453,18 @@ final class FairphoneLensHandoffTest {
 
     private record StreamSpec(String id, String physicalId, int format, Size size) {}
 
+    private record RawSample(long timestamp, int rowStride, FairphoneHdrCaptureDiagnostics.RawStatistics stats) {
+        @Override public String toString() {
+            return "timestamp=" + timestamp + " rowStride=" + rowStride + ' ' + stats;
+        }
+    }
+
     private static final class Output {
         private final StreamSpec spec;
         private final ImageReader reader;
         private final CompletableFuture<Void> firstFrame = new CompletableFuture<>();
         private CompletableFuture<Void> nextFrame;
-        private CompletableFuture<String> sample;
+        private CompletableFuture<RawSample> sample;
         private int frames;
         private long lastTimestamp;
         private long maxGapNanos;
@@ -421,9 +492,10 @@ final class FairphoneLensHandoffTest {
                 if (nextFrame != null) nextFrame.complete(null);
                 if (sample != null && !sample.isDone()) {
                     Image.Plane plane = image.getPlanes()[0];
-                    sample.complete("timestamp=" + timestamp + " rowStride=" + plane.getRowStride() + ' '
-                            + FairphoneHdrCaptureDiagnostics.sampleRaw(spec.format, image.getWidth(), image.getHeight(),
-                                    plane.getRowStride(), plane.getPixelStride(), plane.getBuffer()));
+                    int stride = plane.getRowStride();
+                    sample.complete(new RawSample(timestamp, stride,
+                            FairphoneHdrCaptureDiagnostics.rawStatistics(spec.format, image.getWidth(), image.getHeight(),
+                                    stride, plane.getPixelStride(), plane.getBuffer())));
                 }
             } catch (RuntimeException exception) {
                 firstFrame.completeExceptionally(exception);
@@ -432,7 +504,7 @@ final class FairphoneLensHandoffTest {
             }
         }
 
-        synchronized CompletableFuture<String> nextSample() {
+        synchronized CompletableFuture<RawSample> nextSample() {
             sample = new CompletableFuture<>();
             return sample;
         }

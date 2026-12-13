@@ -42,6 +42,7 @@ public final class CameraCompatibility {
     private static final Set<String> LOGGED_SLOW_MOTION = ConcurrentHashMap.newKeySet();
     private static final Set<String> LOGGED_SESSIONS = ConcurrentHashMap.newKeySet();
     private static volatile CameraManager manager;
+    private static volatile LogicalPhotoZoom logicalPhotoZoom;
     private static volatile boolean hasPixelEisRegion;
     private static volatile String knownPublicIds = "";
 
@@ -343,6 +344,20 @@ public final class CameraCompatibility {
         return null;
     }
 
+    static void setLogicalPhotoZoom(String id, Range<Float> range) {
+        logicalPhotoZoom = id == null ? null : new LogicalPhotoZoom(id, range);
+    }
+
+    public static Object photoZoomCharacteristic(String id, CameraCharacteristics.Key<?> key, Object value) {
+        LogicalPhotoZoom zoom = logicalPhotoZoom;
+        if (zoom != null && zoom.id.equals(id) && CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE.equals(key)) {
+            return zoom.range;
+        }
+        return value;
+    }
+
+    private record LogicalPhotoZoom(String id, Range<Float> range) {}
+
     private static boolean supportsLogicalPhoto(CameraCharacteristics info, String id, String wideId) {
         if (info == null || !isLogical(info)
                 || !Integer.valueOf(CameraCharacteristics.LENS_FACING_BACK)
@@ -364,7 +379,9 @@ public final class CameraCompatibility {
         if (!useCameraZoomStops()) return null;
         CameraCharacteristics active = camera(id);
         if (active == null) return null;
-        Range<Float> range = active.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE);
+        var key = CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE;
+        @SuppressWarnings("unchecked")
+        Range<Float> range = (Range<Float>) photoZoomCharacteristic(id, key, active.get(key));
         if (range == null || !(range.getLower() > 0f && range.getLower() <= 1f)
                 || !(range.getUpper() >= 1f && Float.isFinite(range.getUpper()))) {
             Float cropZoom = active.get(CameraCharacteristics.SCALER_AVAILABLE_MAX_DIGITAL_ZOOM);
@@ -391,7 +408,8 @@ public final class CameraCompatibility {
         }
         // A single optical stop can still have useful digital zoom. The maximum
         // crop factor belongs on the slider, not on a lens shortcut.
-        if (stops.size() == 1 && range.contains(2f)) stops.add(2f);
+        LogicalPhotoZoom zoom = logicalPhotoZoom;
+        if ((stops.size() == 1 || (zoom != null && zoom.id.equals(id))) && range.contains(2f)) stops.add(2f);
         StringJoiner presets = new StringJoiner(",");
         for (float ratio : stops) presets.add(Float.toString(ratio));
         if (LOGGED_ZOOM_CAMERAS.add(id)) {

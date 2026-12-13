@@ -4,6 +4,7 @@
     invoke-static {}, @COMPATIBILITY@->useCameraZoomStops()Z
     move-result v0
     if-eqz v0, :stock_camera
+    invoke-static {}, @LOGICAL_ZOOM@->clear()V
 
     iget-object v0, p0, Lord;->n:Ljuz;
     invoke-virtual {v0}, Ljuz;->a()Lvky;
@@ -24,8 +25,13 @@
     iget-object v2, p0, Lord;->patchPhotoRejectedLogicalId:Ljava/lang/String;
     invoke-static {v0, v1, v2}, @COMPATIBILITY@->logicalRearPhotoCamera(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
     move-result-object v2
+    if-nez v2, :logical_camera
+    iget-object v2, p0, Lord;->patchPhotoRejectedLogicalId:Ljava/lang/String;
+    invoke-static {v1, v2}, @LOGICAL_ZOOM@->select(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
+    move-result-object v2
     if-eqz v2, :physical_camera
 
+    :logical_camera
     iput-object v2, p0, Lord;->patchPhotoLogicalId:Ljava/lang/String;
     invoke-direct {p0}, Lord;->patchRemovePhotoLens()V
     move-object v1, v2
@@ -188,6 +194,7 @@
     move-result v0
     if-eqz v0, :check_ultrawide
     iput-object v1, p0, Lord;->patchPhotoRejectedLogicalId:Ljava/lang/String;
+    invoke-static {v1}, @LOGICAL_ZOOM@->reject(Ljava/lang/String;)V
     return-void
 
     :check_ultrawide

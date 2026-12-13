@@ -14,6 +14,7 @@ CONSENT = f"L{HELPER_PACKAGE}/FairphoneDiagnosticsConsent;"
 HDR_CAPTURE = f"L{HELPER_PACKAGE}/FairphoneHdrCaptureDiagnostics;"
 JPEG_DIAGNOSTICS = f"L{HELPER_PACKAGE}/FairphoneJpegDiagnostics;"
 PHOTO_ZOOM = f"L{HELPER_PACKAGE}/PhotoZoom;"
+LOGICAL_ZOOM = f"L{HELPER_PACKAGE}/FairphoneLogicalZoom;"
 CAMERA_REQUEST_KEY = "Landroid/hardware/camera2/CaptureRequest$Key;"
 CAMERA_RESULT_KEY = "Landroid/hardware/camera2/CaptureResult$Key;"
 GCAM_INIT_PARAMS = "Lcom/google/googlex/gcam/InitParams;"
@@ -129,6 +130,7 @@ def patch_fairphone(decoded, preview_version):
     patch_local_magic_capture(decoded)
     patch_photo_lens_switch(primary)
     patch_native_photo_zoom(primary, secondary)
+    patch_logical_photo_zoom(primary, decoded / "smali_classes3")
     patch_stabilization(primary)
     patch_camera_sweep(primary)
     patch_diagnostics_entry(decoded)
@@ -938,7 +940,8 @@ def patch_photo_lens_switch(primary):
         "# direct methods"
     ))
     replace_once(module, "    .locals 2", (
-        "    .locals 2\n\n    invoke-direct {p0}, Lord;->patchRemovePhotoLens()V"
+        "    .locals 2\n\n    invoke-direct {p0}, Lord;->patchRemovePhotoLens()V\n"
+        f"    invoke-static {{}}, {LOGICAL_ZOOM}->clear()V"
     ), ".method protected final ht()V")
     # v3 becomes the constructor receiver for Loqi after this check.
     reuse = (
@@ -970,6 +973,7 @@ def patch_photo_lens_switch(primary):
     with module.open("a", encoding="utf-8") as out:
         out.write("\n" + methods.replace("@COMPATIBILITY@", COMPATIBILITY)
                   .replace("@PHOTO_ZOOM@", PHOTO_ZOOM)
+                  .replace("@LOGICAL_ZOOM@", LOGICAL_ZOOM)
                   .replace("@HELPER@", HELPER))
 
     # Keep the user's main rear picture-size preference when the ultrawide
@@ -990,6 +994,58 @@ def patch_photo_lens_switch(primary):
         "    :save_picture_size\n" + preference_write + "\n\n"
         "    :picture_size_ready"
     ), ".method public final a(Lvkq;Ltfc;)Lopc;")
+
+
+def patch_logical_photo_zoom(primary, tertiary):
+    # Keep Pixel's logical zoom bounds and animator. Translate only the bound
+    # and Camera2 request/result at the boundary of a tested FP4 SAT session.
+    characteristics = ".method public final n(Landroid/hardware/camera2/CameraCharacteristics$Key;)Ljava/lang/Object;"
+    replace_once(primary / "vkm.smali", "    .locals 0", "    .locals 1", characteristics)
+    replace_once(primary / "vkm.smali", "    iget-object p0, p0, Lvkm;->l:Lvad;", (
+        "    iget-object v0, p0, Lvkm;->a:Lvkq;\n"
+        "    iget-object v0, v0, Lvkq;->a:Ljava/lang/String;\n"
+        "    iget-object p0, p0, Lvkm;->l:Lvad;"
+    ), characteristics)
+    replace_once(primary / "vkm.smali", "    return-object p0", (
+        f"    invoke-static {{v0, p1, p0}}, {COMPATIBILITY}->photoZoomCharacteristic("
+        "Ljava/lang/String;Landroid/hardware/camera2/CameraCharacteristics$Key;Ljava/lang/Object;)Ljava/lang/Object;\n"
+        "    move-result-object p0\n    return-object p0"
+    ), characteristics)
+
+    # The graph submits both repeating preview and still capture through tk.
+    request = "    invoke-virtual {v8}, Landroid/hardware/camera2/CaptureRequest$Builder;->build()"
+    replace_once(primary / "tk.smali", request, (
+        "    invoke-interface/range {v21 .. v21}, Luj;->b()Luk;\n"
+        "    move-result-object v11\n"
+        "    check-cast v11, Lsb;\n"
+        "    iget-object v11, v11, Lsb;->b:Ljava/lang/String;\n"
+        f"    invoke-static {{v11, v8}}, {LOGICAL_ZOOM}->apply(Ljava/lang/String;"
+        "Landroid/hardware/camera2/CaptureRequest$Builder;)V\n\n" + request
+    ))
+
+    read = ".method public final a(Landroid/hardware/camera2/CaptureResult$Key;)Ljava/lang/Object;"
+    result = primary / "vaj.smali"
+    replace_once(result, "    .locals 0", "    .locals 2", read)
+    replace_once(result, "    :try_start_0", (
+        "    :try_start_0\n"
+        "    invoke-virtual {p0}, Lvaj;->b()Ljava/lang/String;\n"
+        "    move-result-object v0\n"
+        f"    invoke-static {{v0, p1}}, {LOGICAL_ZOOM}->resultKey(Ljava/lang/String;"
+        "Landroid/hardware/camera2/CaptureResult$Key;)Landroid/hardware/camera2/CaptureResult$Key;\n"
+        "    move-result-object v0\n"
+    ), read)
+    replace_once(result, "    invoke-interface {p0, p1}, Lqn;->b(", (
+        "    if-eq v0, p1, :stock_zoom_result\n"
+        "    invoke-interface {p0, v0}, Lqn;->b(Landroid/hardware/camera2/CaptureResult$Key;)Ljava/lang/Object;\n"
+        "    move-result-object v1\n"
+        "    if-eqz v1, :stock_zoom_result\n"
+        "    return-object v1\n\n"
+        "    :stock_zoom_result\n"
+        "    invoke-interface {p0, p1}, Lqn;->b("
+    ), read)
+    # Camera 11.3's primary DEX has no room for these additional method references.
+    for name in ("vkm", "tk", "vaj"):
+        (primary / f"{name}.smali").rename(tertiary / f"{name}.smali")
 
 
 def patch_native_photo_zoom(primary, secondary):

@@ -92,13 +92,18 @@ public final class FairphoneHdrCaptureDiagnostics {
     }
 
     static String sampleRaw(int format, int width, int height, int rowStride, int pixelStride, ByteBuffer plane) {
+        return rawStatistics(format, width, height, rowStride, pixelStride, plane).toString();
+    }
+
+    static RawStatistics rawStatistics(int format, int width, int height, int rowStride, int pixelStride,
+            ByteBuffer plane) {
         boolean packed = format == ImageFormat.RAW10;
         if ((!packed && (format != ImageFormat.RAW_SENSOR || pixelStride < 2))
                 || width <= 0 || height <= 0 || rowStride <= 0
-                || (packed && width % 4 != 0)) return "samples=unsupported-layout";
+                || (packed && width % 4 != 0)) return new RawStatistics(0, 0, 0, 0, "unsupported-layout");
         long rowBytes = packed ? (long) width / 4 * 5 : (long) (width - 1) * pixelStride + 2;
         if (rowStride < rowBytes || (long) (height - 1) * rowStride + rowBytes > plane.remaining()) {
-            return "samples=short-plane";
+            return new RawStatistics(0, 0, 0, 0, "short-plane");
         }
         int minimum = Integer.MAX_VALUE;
         int maximum = 0;
@@ -128,7 +133,18 @@ public final class FairphoneHdrCaptureDiagnostics {
                 count++;
             }
         }
-        return "samples=" + count + " min=" + minimum + " mean=" + total / count + " max=" + maximum;
+        return new RawStatistics(count, minimum, total / count, maximum, null);
+    }
+
+    record RawStatistics(int count, int min, int mean, int max, String error) {
+        boolean hasSceneSignal(float blackLevel) {
+            return count > 0 && max > mean && max > blackLevel + 8;
+        }
+
+        @Override public String toString() {
+            return error == null ? "samples=" + count + " min=" + min + " mean=" + mean + " max=" + max
+                    : "samples=" + error;
+        }
     }
 
     public static void rawFrameUnavailable(int shot, int frame, String camera) {

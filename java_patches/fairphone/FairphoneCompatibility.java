@@ -62,6 +62,7 @@ public final class FairphoneCompatibility {
         if (process.equals(context.getPackageName() + DIAGNOSTICS_PROCESS)) return true;
         if (SUPPORTED_DEVICE && process.equals(context.getPackageName())) {
             activityManager = context.getSystemService(ActivityManager.class);
+            FairphoneLogicalZoom.initialize(context);
             FairphoneDiagnosticsConsent.refresh(context);
             FairphoneStabilization.initialize(context);
             FairphoneHdrCaptureDiagnostics.initialize(context);
