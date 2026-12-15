@@ -63,6 +63,12 @@ public final class FairphoneHdrCaptureDiagnostics {
         record(shotId, Stage.FINAL_IMAGE);
     }
 
+    public static void payloadFrames(int shotId, int candidates, int rawFrames) {
+        if (FairphoneDiagnosticsConsent.enabled()) {
+            detail("HDR+ shot=" + shotId + " candidateFrames=" + candidates + " rawFrames=" + rawFrames);
+        }
+    }
+
     public static boolean traceRawFrame(int frame) {
         return FairphoneDiagnosticsConsent.enabled()
                 && frame >= 0 && (frame < 8 || (frame <= 32 && frame % 8 == 0));

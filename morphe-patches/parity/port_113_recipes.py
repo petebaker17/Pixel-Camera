@@ -164,8 +164,7 @@ def patch_fairphone_stream_limits(decoded):
         "    iput p1, p0, Lmus;->b:I"
     ), signature)
 
-    # Consecutive FP4 low-light results arrive about 100.5 ms apart. Keep
-    # Google's motion calculation active at the camera's advertised cadence.
+    # Keep Google's motion calculation active at the observed FP4 cadence.
     frame_window = "    const-wide/32 v7, -0x5f5e0ff"
     replace_once(decoded / "smali/qtv.smali", frame_window, frame_window + (
         f"\n\n    invoke-static {{v7, v8}}, {COMPATIBILITY}->previousFrameOffsetNanos(J)J\n"

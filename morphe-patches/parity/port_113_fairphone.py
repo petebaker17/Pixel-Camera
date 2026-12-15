@@ -117,6 +117,8 @@ def patch_fairphone(decoded, preview_version):
     guard_android_framework_calls(primary, secondary)
     diagnose_native_camera_creation(primary / "mvu.smali")
     patch_hdr_capture_diagnostics(decoded)
+    patch_failed_hdr_payload(primary)
+    patch_preview_timestamp_matching(primary)
     patch_plane_backed_raw(primary)
     patch_hdr_jpeg_handoff(decoded)
     patch_preview_look_diagnostics(decoded)
@@ -134,6 +136,72 @@ def patch_fairphone(decoded, preview_version):
     patch_stabilization(primary)
     patch_camera_sweep(primary)
     patch_diagnostics_entry(decoded)
+
+
+def patch_failed_hdr_payload(primary):
+    # The general exception handler closes Java frames but leaves the native
+    # shot open. A short payload can throw after GCam has started the shot.
+    payload = primary / "qam.smali"
+    signature = (".method public final h(Ljava/util/List;ILpno;Luhf;IZLvpd;Lmzo;Lmzd;"
+                 "Lvkq;Lymt;Lcom/google/googlex/gcam/BurstSpec;)V")
+    catch = "    .catch Lvcu; {:try_start_1 .. :try_end_1} :catch_1\n"
+    replace_once(payload, catch, catch + (
+        "    .catch Ljava/lang/RuntimeException; {:try_start_1 .. :try_end_1} :failed_hdr_payload\n"
+    ), signature)
+    cleanup = "    :catchall_0\n    move-exception v0\n\n    move-object p2, v0"
+    replace_once(payload, cleanup, (
+        "    :failed_hdr_payload\n"
+        "    move-exception v0\n"
+        f"    invoke-static {{}}, {FAIRPHONE}->isFairphone4()Z\n"
+        "    move-result v2\n"
+        # v4 still holds the live shot. The existing capture-error handler
+        # aborts it through GCam and then releases the Java frame references.
+        "    if-nez v2, :goto_1\n"
+        "    goto :release_payload_frames\n\n"
+        "    :catchall_0\n"
+        "    move-exception v0\n\n"
+        "    :release_payload_frames\n"
+        "    move-object p2, v0"
+    ), signature)
+
+
+def patch_preview_timestamp_matching(primary):
+    # PRIVATE preview buffers can use the monotonic clock while Camera2
+    # results use elapsed realtime. Measure that offset once per distributor.
+    factory = primary / "wxn.smali"
+    size = "    :goto_1\n    invoke-static {v1, v3}, Lufz;->ep(ILandroid/util/Size;)J"
+    replace_once(factory, size, f"""    :goto_1
+    const/16 v7, 0x22    # ImageFormat.PRIVATE
+    if-ne v1, v7, :preview_clock_ready
+
+    invoke-static {{}}, Lvrq;->a()J
+    move-result-wide v7
+    invoke-static {{v7, v8}}, {FAIRPHONE}->previewClockOffset(J)J
+    move-result-wide v7
+    cmp-long v10, v7, v14
+    if-eqz v10, :preview_clock_ready
+
+    new-instance v9, Lviu;
+    invoke-direct {{v9, v14, v15, v12, v13}}, Lviu;-><init>(JJ)V
+    iput-wide v7, v9, Lviu;->patchPreviewClockOffset:J
+
+    :preview_clock_ready
+    invoke-static {{v1, v3}}, Lufz;->ep(ILandroid/util/Size;)J""",
+                 ".method public final a(Lvkq;Lvpn;Lveu;Lymt;ZILymt;Z)Lvja;")
+
+    matcher = primary / "viu.smali"
+    replace_once(matcher, "# direct methods", ".field patchPreviewClockOffset:J\n\n# direct methods")
+    for method, locals_count, difference in (("a", 6, "p1, p3"), ("b", 0, "p3, p1")):
+        subtraction = f"    sub-long/2addr {difference}"
+        replace_once(matcher, f"    .locals {locals_count}\n\n{subtraction}", f"""    .locals 6
+
+    move-wide v0, p1
+    move-wide v2, p3
+    iget-wide v4, p0, Lviu;->patchPreviewClockOffset:J
+    invoke-static/range {{v0 .. v5}}, {FAIRPHONE}->previewTimestamp(JJJ)J
+    move-result-wide p3
+
+{subtraction}""", f".method public final {method}(JJ)Z")
 
 
 def patch_plane_backed_raw(primary):
@@ -477,6 +545,25 @@ def patch_hdr_capture_diagnostics(decoded):
     primary = decoded / "smali"
     secondary = decoded / "smali_classes2"
     tertiary = decoded / "smali_classes3"
+    count = "    iget-object v0, v0, Lqam;->l:Ljava/lang/Integer;"
+    replace_once(primary / "qam.smali", count, f"""    invoke-interface {{v10}}, Ljava/util/List;->size()I
+    move-result v1
+    invoke-virtual/range {{p2 .. p2}}, Lmzd;->a()I
+    move-result v2
+    invoke-static {{v2, v1, v4}}, {HDR_CAPTURE}->payloadFrames(III)V
+
+{count}""", ".method public final b(Ljava/util/List;Lmzd;ZIILj$/util/Optional;Lymt;Lvkq;)I")
+
+    failure_message = "    invoke-virtual {v5, v4}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;"
+    replace_once(primary / "vgy.smali", failure_message, failure_message + """
+
+    const-string v6, " reason="
+    invoke-virtual {v5, v6}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    invoke-virtual {p1}, Lvjt;->a()I
+    move-result v6
+    invoke-virtual {v5, v6}, Ljava/lang/StringBuilder;->append(I)Ljava/lang/StringBuilder;""",
+                 ".method public final declared-synchronized hm(Lvjt;)V")
+
     payload = primary / "mwt.smali"
     raw_input = "    move-object/from16 v8, p11\n\n    iget-object v9, v1, Lmwt;->e:Lvbr;"
     replace_once(payload, raw_input, (

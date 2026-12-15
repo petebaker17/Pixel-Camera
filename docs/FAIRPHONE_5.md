@@ -90,6 +90,20 @@ Preview 1.1.49 can use Fairphone's single-session SAT control with Pixel Camera'
 
 The 1.1.47 log measured about 35–57 seconds between HDR+ accepting a shot and returning the finished image, with overlapping shots in the queue. The first Look capture also encoded four extra full-resolution diagnostic JPEGs, adding roughly 0.7 seconds. Preview 1.1.48 removes those four encodes and keeps the real JPEG checks and recovery path. Google HDR+ and the selected Look still process the capture.
 
+### FP4 rear Photo failures in the 15 December log
+
+Photo opened physical camera IDs 0 and 2. The three shutter presses (wide, ultrawide, wide) each failed during the zero-shutter-lag payload stage. Google then attempted a single-frame HDR+ retry. All three retries remained in `add_payload_frames`, with the oldest still there after 42 seconds. There was no final image in the log.
+
+The single-frame retry can throw while processing a short payload after it has started a native shot. Preview 1.1.50 routes that FP4 failure through Google's existing shot-abort path so it releases the shot before closing the Java frames. It also accepts previous metadata up to 160 ms old in the existing motion estimator. The ultrawide trace shows consecutive frames about 130–150 ms apart, beyond the previous 130 ms limit. These changes still need capture verification on the phone.
+
+The trace also shows Camera2 buffer loss during session changes, viewfinder surface errors, and unavailable stabilization calibration and Tensor delegates. C2PA enrollment, Mars allowlisting, Wear and Camera Hub reported separate integration errors. The trace covers rear Photo and does not include a single-session SAT test result or a usable JPEG.
+
+### Preview 1.1.51 capture and front-camera follow-up
+
+The second FP4 trace still reached the empty ZSL payload and stalled the single-frame HDR+ retry. On the same rear capture, the output distributor received 1440×1080 PRIVATE preview timestamps about 6,165.8 seconds behind Camera2 metadata timestamps. RAW10 and YUV timestamps were in the sensor clock domain and the later buffers were one or two frames newer. The preview now uses the measured elapsed-versus-monotonic offset when matching PRIVATE frames to metadata, with Google's existing timestamp tolerance. It records the number of RAW frames reaching the HDR+ payload builder when diagnostics are enabled.
+
+The front switch configured camera ID 1 with 2880×2156 RAW10, then lost buffers on all three outputs before the first viewfinder frame. The retry hit a camera-service error during flush. The app then attempted to restore the rear view on logical ID 3, which the service reported as unknown. The preview uses the front camera's unpacked Bayer output when Camera2 advertises it and remembers the physical wide route for rear recovery. These changes need on-device verification. The capture failure log now includes the Camera2 reason code to distinguish a failed request from a flushed one.
+
 ## Install and test
 
 1. Download `pixel-camera-fairphone-preview.mpp` from a [Fairphone 4 and 5 prerelease](https://github.com/petebaker17/Pixel-Camera/releases) and add it as a **local** Morphe source. Select the preview as the source for this patching run.

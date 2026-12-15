@@ -35,6 +35,24 @@ public final class FairphoneCompatibility {
         return FP5;
     }
 
+    public static boolean isFairphone4() {
+        return FP4;
+    }
+
+    public static long previewClockOffset(long elapsedMinusMonotonic) {
+        // A small separation can be indistinguishable from queued frames.
+        return FP4 && elapsedMinusMonotonic >= 1_000_000_000L ? elapsedMinusMonotonic : 0;
+    }
+
+    public static long previewTimestamp(long resultNanos, long imageNanos, long clockOffset) {
+        // Match in the sensor time domain using the measured clock offset.
+        // The normal matcher still checks whether the frames actually pair.
+        if (clockOffset > 0 && resultNanos - imageNanos > clockOffset / 2) {
+            return imageNanos + clockOffset;
+        }
+        return imageNanos;
+    }
+
     public static boolean usePlaneBackedRaw() {
         return FP4;
     }

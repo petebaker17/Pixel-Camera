@@ -36,6 +36,7 @@ public final class CameraCompatibility {
     private static final int FP4_CAMERA_BUFFERS = 41;
     private static final ConcurrentHashMap<String, CameraCharacteristics> CAMERAS =
             new ConcurrentHashMap<>();
+    private static final Map<String, String> WIDE_PHOTO_ROUTES = new ConcurrentHashMap<>();
     private static final Set<String> LOGGED_RAW_CONFIGS = ConcurrentHashMap.newKeySet();
     private static final Set<String> LOGGED_ZOOM_CAMERAS = ConcurrentHashMap.newKeySet();
     private static final Set<String> LOGGED_CONFIGURATIONS = ConcurrentHashMap.newKeySet();
@@ -72,9 +73,9 @@ public final class CameraCompatibility {
     }
 
     public static long previousFrameOffsetNanos(long stock) {
-        // FP4 low-light preview reports an 8–30 fps range. Include one 8 fps
-        // interval plus scheduling tolerance in the stock motion estimator.
-        return FAIRPHONE_4 ? Math.min(stock, -130_000_000L) : stock;
+        // FP4 low-light preview delivered consecutive frames up to 150.5 ms
+        // apart. Keep a small margin for that cadence in the motion estimator.
+        return FAIRPHONE_4 ? Math.min(stock, -160_000_000L) : stock;
     }
 
     public static long backFrameTime(BackEvent event) {
@@ -145,11 +146,16 @@ public final class CameraCompatibility {
         if (info == null) return format;
         var streams = info.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
         if (streams == null) return format;
-        if (streams.isOutputSupportedFor(ImageFormat.RAW10)) {
+        boolean front = Integer.valueOf(CameraCharacteristics.LENS_FACING_FRONT)
+                .equals(info.get(CameraCharacteristics.LENS_FACING));
+        boolean rawSensor = streams.isOutputSupportedFor(ImageFormat.RAW_SENSOR);
+        // The FP4 front HAL reported buffer loss on the packed RAW10 session.
+        // Try its advertised unpacked Bayer stream with the same HDR+ pipeline.
+        if (streams.isOutputSupportedFor(ImageFormat.RAW10) && !(front && rawSensor)) {
             if (LOGGED_RAW_CONFIGS.add(id)) Log.i(TAG, "Using stock Camera2 RAW10 on ID " + id);
             return format;
         }
-        if (!streams.isOutputSupportedFor(ImageFormat.RAW_SENSOR)) return format;
+        if (!rawSensor) return format;
         if (LOGGED_RAW_CONFIGS.add(id)) Log.i(TAG, "Using Camera2 RAW_SENSOR on ID " + id);
         return ImageFormat.RAW_SENSOR;
     }
@@ -202,7 +208,20 @@ public final class CameraCompatibility {
     }
 
     public static String widePhotoCamera(String id) {
-        return availableCameraForFacing(id, FAIRPHONE_4);
+        if (!FAIRPHONE_4) return availableCameraForFacing(id, false);
+        String selected = availableCameraForFacing(id, true);
+        if (!id.equals(selected)) {
+            CameraCharacteristics candidate = camera(selected);
+            CameraCharacteristics requested = camera(id);
+            if (requested != null && supportsPhysicalPhoto(candidate)) {
+                double ratio = focalRatio(candidate) / focalRatio(requested);
+                if (Math.abs(ratio - 1) <= 0.12) WIDE_PHOTO_ROUTES.put(id, selected);
+            }
+            return selected;
+        }
+        // Camera2 can briefly lose its logical ID while recovering from a
+        // device error. Reuse the physical route already verified by Camera2.
+        return WIDE_PHOTO_ROUTES.getOrDefault(id, id);
     }
 
     public static boolean isDirectRearCamera(String id) {
