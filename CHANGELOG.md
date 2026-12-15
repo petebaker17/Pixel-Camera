@@ -1,3 +1,7 @@
+## [1.1.44](https://github.com/petebaker17/Pixel-Camera/releases/tag/v1.1.44) (2026-12-15)
+
+- **Pixel Camera:** Patch bundle built from [`527d1b2`](https://github.com/petebaker17/Pixel-Camera/commit/527d1b24d30f63d0061d0b7e39a846dc6d4cac81).
+
 ## [1.1.43](https://github.com/petebaker17/Pixel-Camera/releases/tag/v1.1.43) (2026-12-13)
 
 - **Pixel Camera:** Patch bundle built from [`5d29fac`](https://github.com/petebaker17/Pixel-Camera/commit/5d29facd5202309e4127caae20db8979f0d8688f).
