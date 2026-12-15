@@ -106,7 +106,7 @@ The front switch configured camera ID 1 with 2880×2156 RAW10, then lost buffers
 
 ## Install and test
 
-1. Download `pixel-camera-fairphone-preview.mpp` from a [Fairphone 4 and 5 prerelease](https://github.com/petebaker17/Pixel-Camera/releases) and add it as a **local** Morphe source. Select the preview as the source for this patching run.
+1. Download a `.mpp` from the [Fairphone 4 and 5 preview archive](../releases/fairphone/README.md) and add it as a **local** Morphe source. Select the preview as the source for this patching run.
 2. Patch the [complete stock Pixel Camera 11.3.038.1025013078.20 APKM](https://www.apkmirror.com/apk/google-inc/camera/pixel-camera-11-3-038-1025013078-20-release/). Morphe lists it as **Pixel Camera 11.3 Custom Looks Beta** and displays the upstream Android 17 description. The preview produces an APK with Android 15-compatible install metadata. Install Morphe's output.
 3. Open the patched app, grant camera permission, and use **Photo** at **1×**. Confirm you have a live preview, then take a picture and check that its JPEG opens in the gallery.
 4. In **Settings → Advanced → Custom Looks**, add **Classic Chrome** or **ETERNA**. Select it in Photo and check both the viewfinder and a saved JPEG. Test the front camera or ultrawide after the main camera works, if the phone exposes that camera to the app.
